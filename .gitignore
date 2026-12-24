@@ -1,0 +1,35 @@
+# Model weights
+*.gguf
+
+# Secrets
+.env
+.env.*
+
+# Runtime memory
+.sayanox_memory.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+
+# Temporary scripts
+temp_script.sh
+*.tmp
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*~
+
+# Logs
+*.log
+logs/
