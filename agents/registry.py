@@ -23,8 +23,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from agents.analyst_agent import SecurityAnalystAgent
 from agents.coding_agent import CodingAgent
+from agents.compliance_agent import ComplianceAuditAgent
 from agents.defense_agent import DefenseHardeningAgent
 from agents.dependency_agent import DependencyAuditAgent
+from agents.log_triage_agent import triage_log_file
 from agents.osint_agent import OSINTAgent
 from agents.system_agent import SystemHardeningAgent
 from core.plugin_manager import PluginManager
@@ -104,6 +106,26 @@ BUILTIN_AGENT_DESCRIPTORS: Dict[str, AgentDescriptor] = {
         passive_only_capable=True,
         capabilities=["passive_osint", "whois_rdap", "ptr_ip_intel", "dns_archive"],
     ),
+    "compliance": AgentDescriptor(
+        name="compliance",
+        role="Offline OWASP Top 10 & CIS v8 Compliance Agent",
+        description="Maps local/session security findings offline to OWASP Top 10 (2021) and CIS Controls v8.",
+        cpu_cost="low",
+        ram_mb_estimate=8.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["owasp_2021", "cis_v8", "compliance_score"],
+    ),
+    "log_triage": AgentDescriptor(
+        name="log_triage",
+        role="Local Security Log Triage Agent",
+        description="Bounded-memory read-only analysis of local auth.log, SSHD, and Nginx/Apache access logs.",
+        cpu_cost="low",
+        ram_mb_estimate=10.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["auth_log_triage", "ssh_burst_detection", "http_anomaly_triage"],
+    ),
     "recon": AgentDescriptor(
         name="recon",
         role="Reconnaissance Specialist Agent",
@@ -143,8 +165,10 @@ def route_to_agent_name(task: str, available: Optional[Sequence[str]] = None) ->
     allowed = set(available) if available else set(BUILTIN_AGENT_DESCRIPTORS.keys())
 
     rules = [
-        ("coding", ("code", "python", "script", "refactor", "bug", "lint", "ast", "function", "patch", "implement", "coding agent")),
+        ("coding", ("code", "python", "script", "refactor", "bug", "lint", "ast", "function", "patch", "implement", "coding agent", "pytest", "unit test")),
         ("dependency", ("sbom", "requirement", "package.json", "depend", "supply chain", "pip")),
+        ("compliance", ("compliance", "owasp", "cis", "iso", "gdpr", "pci", "checklist")),
+        ("log_triage", ("auth.log", "access.log", "triage log", "ssh brute", "log triage", "syslog")),
         ("system", ("self-audit", "host harden", "termux", "sshd", "firewall", "local host", "system harden", "device")),
         ("analyst", ("explain finding", "why is", "chat", "what should i fix", "analyze session", "bujhao", "explain vuln")),
         ("defense", ("harden", "playbook", "blue team", "nginx config", "apache config", "csp", "remediation config", "defense")),
@@ -183,6 +207,7 @@ class AgentRegistry:
             "defense": DefenseHardeningAgent(),
             "dependency": DependencyAuditAgent(workspace_root=self.workspace_root),
             "osint": OSINTAgent(),
+            "compliance": ComplianceAuditAgent(),
         }
         self._descriptors: Dict[str, AgentDescriptor] = dict(BUILTIN_AGENT_DESCRIPTORS)
 
@@ -279,6 +304,15 @@ class AgentRegistry:
                 m = re.search(r"([A-Za-z0-9_./-]*(?:requirements\.txt|package\.json))", task or "")
                 manifest = m.group(1) if m else "requirements.txt"
                 res = agent_obj.audit(manifest)
+            elif chosen == "compliance":
+                res = agent_obj.audit_session_or_stored()
+            elif chosen == "log_triage":
+                import re
+                m = re.search(r"([A-Za-z0-9_./-]+\.log)", task or "")
+                if m:
+                    res = triage_log_file(m.group(1)).__dict__
+                else:
+                    res = {"note": "Provide a local log file path with `--triage-log <FILE>`."}
             elif chosen == "osint":
                 from core.safety import extract_target_hint
                 tgt = extract_target_hint(task) or "127.0.0.1"

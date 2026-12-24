@@ -24,12 +24,22 @@ from typing import List, Optional
 
 from agents.analyst_agent import SecurityAnalystAgent
 from agents.assessment_pipeline import run_full_assessment
-from agents.coding_agent import CodingAgent, apply_workspace_code_patch
+from agents.coding_agent import (
+    CodingAgent,
+    apply_workspace_code_patch,
+    format_python_code_clean,
+    generate_pytest_skeleton,
+    profile_function_complexity,
+    resolve_workspace_path,
+)
+from agents.compliance_agent import ComplianceAuditAgent
 from agents.defense_agent import DefenseHardeningAgent
 from agents.dependency_agent import DependencyAuditAgent
+from agents.log_triage_agent import triage_log_file
 from agents.osint_agent import OSINTAgent
 from agents.registry import AgentRegistry
 from agents.system_agent import SystemHardeningAgent
+from agents.team_pipeline import run_local_team_audit
 from core.audit import DEFAULT_AUDIT_LOGGER
 from core.audit_integrity import verify_audit_log
 from core.background_tasks import BackgroundTaskManager
@@ -48,6 +58,8 @@ from core.planner import approve_mission_plan, generate_mission_plan
 from core.plugin_manager import PluginManager
 from core.policy import load_policy
 from core.power_manager import PowerGovernor
+from core.pre_commit_guard import install_git_pre_commit_hook, run_pre_commit_guard
+from core.regex_explainer import explain_regex_pattern
 from core.remediation_advisor import enrich_findings_with_remediation
 from core.repl import SayanoxREPL
 from core.safety import check_target_authorization, human_in_the_loop_approve
@@ -58,15 +70,18 @@ from core.tool_manager import DEFAULT_TOOL_MANAGER
 from core.vault import SecureVault
 from recon.dns_archive import lookup_dns_and_archive
 from recon.dns_deep_audit import audit_deep_dns_hygiene
+from recon.header_diff import audit_security_header_diff
 from recon.http_audit import audit_http_security
 from recon.http_methods_audit import audit_http_methods
 from recon.osint_validator import validate_osint_findings
 from recon.port_scanner import scan_ports
+from recon.robots_audit import audit_robots_txt
 from recon.service_inventory import build_attack_surface_inventory
 from recon.subdomain_enum import enumerate_subdomains
 from recon.takeover_checker import check_subdomain_takeover_risks
 from recon.tech_detect import detect_technologies
 from recon.tls_audit import audit_tls
+from recon.tls_expiry_calendar import build_tls_expiry_calendar
 from recon.whois_audit import audit_domain_registration
 from reporting.ci_template import write_github_actions_workflow
 from reporting.evidence_capture import capture_webpage_snapshot
@@ -79,11 +94,16 @@ from reporting.posture_score import compute_posture_score
 from reporting.risk_scorer import score_findings_list
 from reporting.sarif_export import evaluate_severity_gate, export_findings_sarif
 from reporting.terminal_dashboard import render_terminal_dashboard
+from reporting.termux_share import build_shareable_report_bundle
+from vuln.config_linter import lint_config_file
 from vuln.cors_redirect_audit import audit_cors_posture, audit_open_redirect
+from vuln.cve_local_tool import add_local_cve_entry, search_local_cves
 from vuln.cve_mapper import map_service_to_cves
 from vuln.default_creds import audit_default_credentials
 from vuln.dir_bruteforce import discover_directories
 from vuln.dns_security_audit import audit_dns_email_security
+from vuln.entropy_audit import audit_file_secrets_entropy, audit_secret_entropy
+from vuln.jwt_inspector import inspect_jwt_offline
 from vuln.poc_generator import generate_safe_poc
 from vuln.secret_exposure_audit import audit_public_exposure_hygiene, scan_directory_for_secrets
 from vuln.waf_simulator import simulate_waf_rules
@@ -112,18 +132,37 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--power-status", action="store_true", help="Show live power profile limits, CPU/RAM/battery metrics, and recommendations.")
     parser.add_argument("--output-dir", default="reports", help="Output directory for --assess reports (default: reports).")
 
-    # Multi-Agent System & Coding Agent (Phase 4)
+    # Multi-Agent System & Coding Agent (Phase 4 + Phase 5)
     parser.add_argument("--agents", action="store_true", help="List all built-in specialist agents and modular plugin agents (with phone RAM/CPU cost).")
-    parser.add_argument("--agent", choices=("coding", "system", "analyst", "defense", "dependency", "osint", "recon", "exploit", "report"), default=None, help="Route mission text directly to a chosen specialist agent.")
+    parser.add_argument("--agent", choices=("coding", "system", "analyst", "defense", "dependency", "osint", "compliance", "log_triage", "recon", "exploit", "report"), default=None, help="Route mission text directly to a chosen specialist agent.")
     parser.add_argument("--code-review", metavar="FILE", help="Coding Agent: static AST review, complexity & defensive security lint on workspace FILE.")
+    parser.add_argument("--code-tests", metavar="FILE", help="Coding Agent: auto-generate pytest unit-test skeleton statically from Python FILE.")
+    parser.add_argument("--code-format", metavar="FILE", help="Coding Agent: pure-Python clean whitespace/indent formatting preview (use with --code-out for HITL write).")
+    parser.add_argument("--code-complexity", metavar="FILE", help="Coding Agent: per-function cyclomatic complexity & LOC refactoring profiler.")
     parser.add_argument("--code-explain", metavar="TASK", help="Coding Agent: explain code concept/snippet safely offline or via local LLM.")
     parser.add_argument("--code-generate", metavar="TASK", help="Coding Agent: generate safe defensive/helper code (use with --code-out for HITL patch write).")
-    parser.add_argument("--code-out", metavar="FILE", default=None, help="Workspace-relative output file for --code-generate (requires diff preview, syntax check & HITL).")
+    parser.add_argument("--code-out", metavar="FILE", default=None, help="Workspace-relative output file for --code-generate/--code-tests/--code-format (requires diff preview, syntax check & HITL).")
     parser.add_argument("--self-audit", action="store_true", help="System Hardening Agent: read-only local Termux / Kali NetHunter / Linux host self-audit.")
     parser.add_argument("--sbom", metavar="MANIFEST", nargs="?", const="requirements.txt", default=None, help="Dependency Audit Agent: offline SBOM audit of requirements.txt or package.json.")
     parser.add_argument("--chat", metavar="QUESTION", help="Security Analyst Agent: ask questions about saved sessions/findings.")
-    parser.add_argument("--session", metavar="SESSION_ID", default=None, help="Optional session ID for --chat or --playbook.")
+    parser.add_argument("--session", metavar="SESSION_ID", default=None, help="Optional session ID for --chat, --playbook, or --compliance-audit.")
     parser.add_argument("--playbook", action="store_true", help="Defense Hardening Agent: generate platform-specific defensive hardening playbook.")
+    parser.add_argument("--compliance-audit", action="store_true", help="Compliance Agent: offline OWASP Top 10 (2021) & CIS Controls v8 compliance audit.")
+    parser.add_argument("--triage-log", metavar="FILE", help="Log Triage Agent: bounded-memory read-only analysis of local auth.log / access.log.")
+    parser.add_argument("--team-audit", action="store_true", help="Run phone-safe multi-agent local defensive team audit (SBOM + Code + Host + Compliance + Playbook).")
+
+    # Phase 5 Secure Dev, Config/JWT/Entropy & Termux Utilities
+    parser.add_argument("--pre-commit-check", metavar="DIR", nargs="?", const=".", default=None, help="Local pre-commit secret & unsafe-code guard scan on DIR (default: .).")
+    parser.add_argument("--staged-only", action="store_true", help="With --pre-commit-check, inspect only git-staged files.")
+    parser.add_argument("--install-hook", action="store_true", help="Safely install local .git/hooks/pre-commit guard hook.")
+    parser.add_argument("--explain-regex", metavar="PATTERN", help="Explain regex components in plain language and check for ReDoS risk.")
+    parser.add_argument("--lint-config", metavar="FILE", help="Read-only defensive config linter for nginx.conf, apache2.conf, sshd_config, or .env.")
+    parser.add_argument("--jwt-inspect", metavar="TOKEN", help="Offline read-only JWT header/claims security inspector (flags alg:none, missing exp, sensitive payload).")
+    parser.add_argument("--entropy-check", metavar="SECRET_OR_FILE", help="Offline zero-leak entropy & strength audit of a secret string or local .env file.")
+    parser.add_argument("--cve-search", metavar="QUERY", nargs="?", const="", default=None, help="Instant offline search over local config/cve_db.json.")
+    parser.add_argument("--severity-filter", choices=("CRITICAL", "HIGH", "MEDIUM", "LOW"), default=None, help="Optional severity filter for --cve-search.")
+    parser.add_argument("--share-report", action="store_true", help="Create sanitized, SHA-256 verified shareable report bundle in reports/share/.")
+    parser.add_argument("--format", choices=("md", "html"), default="md", help="Output format for --share-report (md or html).")
 
     # Dry-Run, Local KB, LLM Benchmark & Encrypted Backup (Phase 4)
     parser.add_argument("--dry-run", metavar="COMMAND", help="Analyze a command's safety, flags, and side effects statically without executing.")
@@ -143,7 +182,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sub-list", nargs="*", default=None, help="Optional explicit subdomain list for --takeover-check.")
     parser.add_argument("--osint-validate", metavar="INDICATOR", help="Cross-reference IP/domain against Shodan/Censys/VT.")
     parser.add_argument("--tls-audit", metavar="TARGET", help="Run read-only TLS/SSL certificate & cipher hygiene audit.")
+    parser.add_argument("--tls-calendar", metavar="DOMAINS", nargs="+", default=None, help="Build bounded (max 10) authorized TLS certificate expiry calendar for DOMAINS.")
     parser.add_argument("--http-audit", metavar="URL", help="Run HTTP security header & cookie posture audit.")
+    parser.add_argument("--header-diff", metavar="URL", help="Compare authorized URL HTTP security headers against modern baseline + Nginx fix snippet.")
+    parser.add_argument("--robots-audit", metavar="URL", help="Read-only authorized robots.txt sensitive path disclosure review (never probes paths).")
     parser.add_argument("--http-methods", metavar="URL", help="Run authorized read-only OPTIONS risky methods & deep CSP/cookie audit.")
     parser.add_argument("--dns-security", metavar="DOMAIN", help="Run passive SPF/DMARC/MX email security posture audit.")
     parser.add_argument("--whois-audit", metavar="DOMAIN", help="Run passive RDAP/WHOIS domain registration & DNSSEC hygiene audit.")
@@ -211,10 +253,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    print("=" * 72)
-    print("  SAYANOX FRAMEWORK v4 (Phone-First Multi-Agent Security & Coding Platform)")
+    print("=" * 74)
+    print("  SAYANOX FRAMEWORK v5 (Phone-First Multi-Agent Security & Coding Platform)")
     print("  Strict Rules: Blocklist | Policy | Scope | HITL | Power Guard | Hash-Chain Audit")
-    print("=" * 72)
+    print("=" * 74)
 
     policy = load_policy()
     if args.passive_only:
@@ -240,12 +282,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.agents,
         args.agent,
         args.code_review,
+        args.code_tests,
+        args.code_format,
+        args.code_complexity,
         args.code_explain,
         args.code_generate,
         args.self_audit,
         args.sbom is not None,
         args.chat,
         args.playbook,
+        args.compliance_audit,
+        args.triage_log,
+        args.team_audit,
+        args.pre_commit_check is not None,
+        args.install_hook,
+        args.explain_regex,
+        args.lint_config,
+        args.jwt_inspect,
+        args.entropy_check,
+        args.cve_search is not None,
+        args.share_report,
         args.dry_run,
         args.kb_search,
         args.benchmark,
@@ -273,6 +329,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.dns_deep,
         args.takeover_check,
         args.http_methods,
+        args.header_diff,
+        args.robots_audit,
+        args.tls_calendar,
         args.scan_secrets is not None,
         args.remediate_findings,
         args.notify_test,
@@ -349,6 +408,66 @@ def main(argv: Optional[List[str]] = None) -> int:
         _print_json(res)
         return 0 if res.get("valid_syntax", False) else 1
 
+    if args.code_complexity:
+        allowed_tok, abs_p, info = resolve_workspace_path(args.code_complexity, os.getcwd())
+        if not allowed_tok:
+            print(f"[STRICT RULE] {info}", file=sys.stderr)
+            return 1
+        if not os.path.isfile(abs_p):
+            print(f"[ERROR] File not found: {info}", file=sys.stderr)
+            return 1
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read(262_144)
+        _print_json(profile_function_complexity(content, file_path=info))
+        return 0
+
+    if args.code_tests:
+        allowed_tok, abs_p, info = resolve_workspace_path(args.code_tests, os.getcwd())
+        if not allowed_tok:
+            print(f"[STRICT RULE] {info}", file=sys.stderr)
+            return 1
+        if not os.path.isfile(abs_p):
+            print(f"[ERROR] File not found: {info}", file=sys.stderr)
+            return 1
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read(262_144)
+        mod_name = os.path.splitext(os.path.basename(abs_p))[0]
+        res = generate_pytest_skeleton(content, module_name=mod_name)
+        if args.code_out and res.get("ok"):
+            patch_res = apply_workspace_code_patch(
+                rel_path=args.code_out,
+                new_content=res["code"],
+                workspace_root=os.getcwd(),
+                non_interactive=args.non_interactive,
+            )
+            _print_json({"tests": res, "patch": patch_res.__dict__})
+            return 0 if (patch_res.approved or args.non_interactive) else 1
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.code_format:
+        allowed_tok, abs_p, info = resolve_workspace_path(args.code_format, os.getcwd())
+        if not allowed_tok:
+            print(f"[STRICT RULE] {info}", file=sys.stderr)
+            return 1
+        if not os.path.isfile(abs_p):
+            print(f"[ERROR] File not found: {info}", file=sys.stderr)
+            return 1
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read(262_144)
+        res = format_python_code_clean(content, file_path=info)
+        if args.code_out and res.get("ok") and res.get("changed"):
+            patch_res = apply_workspace_code_patch(
+                rel_path=args.code_out,
+                new_content=res["formatted"],
+                workspace_root=os.getcwd(),
+                non_interactive=args.non_interactive,
+            )
+            _print_json({"format": {k: v for k, v in res.items() if k != "formatted"}, "patch": patch_res.__dict__})
+            return 0 if (patch_res.approved or args.non_interactive) else 1
+        _print_json({k: v for k, v in res.items() if k != "formatted"})
+        return 0 if res.get("ok") else 1
+
     if args.code_explain:
         cagent = CodingAgent(max_tokens=governor.profile.max_llm_tokens)
         res = cagent.explain_or_generate(args.code_explain)
@@ -393,6 +512,80 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.playbook:
         def_agent = DefenseHardeningAgent()
         res = def_agent.build_hardening_playbook(session_id=args.session, platform=args.web_server)
+        _print_json(res)
+        return 0
+
+    if args.compliance_audit:
+        comp_agent = ComplianceAuditAgent()
+        rep = comp_agent.audit_session_or_stored(session_id=args.session, fallback_findings=get_stored_findings())
+        _print_json(rep.__dict__)
+        return 0
+
+    if args.triage_log:
+        rep = triage_log_file(args.triage_log)
+        _print_json(rep.__dict__)
+        return 0 if not rep.errors else 1
+
+    if args.team_audit:
+        res = run_local_team_audit(workspace_dir=os.getcwd(), power_governor=governor)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.install_hook:
+        target_dir = args.pre_commit_check or "."
+        if os.path.exists(os.path.join(target_dir, ".git", "hooks", "pre-commit")):
+            if args.non_interactive:
+                print("[STRICT RULE] Non-interactive mode refuses to overwrite existing .git/hooks/pre-commit.", file=sys.stderr)
+                return 1
+            dec = human_in_the_loop_approve("# Overwrite existing .git/hooks/pre-commit hook?", non_interactive=False)
+            if not dec.approved:
+                print("[CANCELLED] Existing hook left untouched.")
+                return 1
+            res = install_git_pre_commit_hook(workspace_dir=target_dir, overwrite=True)
+        else:
+            res = install_git_pre_commit_hook(workspace_dir=target_dir, overwrite=False)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.pre_commit_check is not None:
+        rep = run_pre_commit_guard(workspace_dir=args.pre_commit_check, staged_only=args.staged_only)
+        _print_json(rep.__dict__)
+        return 0 if rep.passed else 2
+
+    if args.explain_regex:
+        rx = explain_regex_pattern(args.explain_regex)
+        _print_json(rx.__dict__)
+        return 0 if rx.valid else 1
+
+    if args.lint_config:
+        res = lint_config_file(args.lint_config)
+        _print_json(res.__dict__)
+        return 0 if not res.errors else 1
+
+    if args.jwt_inspect:
+        res = inspect_jwt_offline(args.jwt_inspect)
+        _print_json(res.__dict__)
+        return 0 if res.valid_format else 1
+
+    if args.entropy_check:
+        if os.path.isfile(args.entropy_check):
+            _print_json(audit_file_secrets_entropy(args.entropy_check))
+        else:
+            _print_json(audit_secret_entropy(args.entropy_check).__dict__)
+        return 0
+
+    if args.cve_search is not None:
+        _print_json(search_local_cves(query=args.cve_search, severity=args.severity_filter))
+        return 0
+
+    if args.share_report:
+        findings = get_stored_findings()
+        res = build_shareable_report_bundle(
+            findings=findings,
+            target=args.target or "Stored Assessment Findings",
+            output_dir=os.path.join(args.output_dir, "share"),
+            fmt=args.format,
+        )
         _print_json(res)
         return 0
 
@@ -456,6 +649,21 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.http_methods:
         res = audit_http_methods(args.http_methods, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.header_diff:
+        res = audit_security_header_diff(args.header_diff, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.robots_audit:
+        res = audit_robots_txt(args.robots_audit, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.tls_calendar:
+        res = build_tls_expiry_calendar(list(args.tls_calendar), authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
         _print_json(res.__dict__)
         return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
 

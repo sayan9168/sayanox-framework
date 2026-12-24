@@ -518,3 +518,138 @@ class CodingAgent:
         if cmd and not is_safe(cmd):
             return ""
         return cmd
+
+
+def profile_function_complexity(code: str, file_path: str = "<snippet>") -> Dict[str, Any]:
+    """
+    Pure-Python per-function cyclomatic complexity & LOC profiler.
+    Identifies overly complex functions with concrete refactoring suggestions.
+    """
+    try:
+        tree = ast.parse(code or "", filename=file_path)
+    except SyntaxError as e:
+        return {"ok": False, "file_path": file_path, "error": f"SyntaxError on line {e.lineno}: {e.msg}"}
+
+    lines = (code or "").splitlines()
+    funcs: List[Dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = getattr(node, "lineno", 1)
+            end = getattr(node, "end_lineno", start)
+            fn_loc = max(1, end - start + 1)
+            comp = 1
+            for sub in ast.walk(node):
+                if isinstance(sub, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.With, ast.AsyncWith, ast.BoolOp)):
+                    comp += 1
+            arg_count = len(node.args.args) + len(node.args.kwonlyargs)
+            refactors: List[str] = []
+            if comp >= 10:
+                refactors.append("High branching complexity — split into smaller helper functions.")
+            if arg_count >= 6:
+                refactors.append(f"High parameter count ({arg_count}) — group related parameters into a dataclass/dict.")
+            if fn_loc >= 50:
+                refactors.append(f"Long function ({fn_loc} lines) — extract cohesive sub-operations.")
+            funcs.append({
+                "name": node.name,
+                "line": start,
+                "loc": fn_loc,
+                "complexity": comp,
+                "args": arg_count,
+                "refactor_suggestions": refactors,
+            })
+
+    funcs.sort(key=lambda x: (x["complexity"], x["loc"]), reverse=True)
+    total_loc = sum(1 for ln in lines if ln.strip() and not ln.strip().startswith("#"))
+    return {
+        "ok": True,
+        "file_path": file_path,
+        "total_loc": total_loc,
+        "functions_count": len(funcs),
+        "functions": funcs,
+    }
+
+
+def generate_pytest_skeleton(code: str, module_name: str = "target_module") -> Dict[str, Any]:
+    """
+    Generate a clean, runnable pytest unit-test skeleton statically from Python AST
+    (zero heavy dependencies, instant on Termux phones!).
+    """
+    try:
+        tree = ast.parse(code or "", filename=f"{module_name}.py")
+    except SyntaxError as e:
+        return {"ok": False, "error": f"Cannot generate tests for invalid Python syntax (line {e.lineno}: {e.msg}).", "code": ""}
+
+    defs: List[Tuple[str, List[str]]] = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+            arg_names = [a.arg for a in node.args.args]
+            defs.append((node.name, arg_names))
+
+    lines = [
+        '"""Auto-generated pytest unit test skeleton (created by Sayanox Coding Agent)."""',
+        "",
+        f"from {module_name} import " + (", ".join(n for n, _ in defs) if defs else "# TODO: import symbols"),
+        "",
+    ]
+    if not defs:
+        lines.extend([
+            "def test_placeholder_smoke():",
+            '    """Add unit tests for module behavior."""',
+            "    assert True",
+            "",
+        ])
+    else:
+        for fn_name, args in defs:
+            call_args = ", ".join("None" for _ in args)
+            lines.extend([
+                f"def test_{fn_name}_basic_behavior():",
+                f'    """Verify basic behavior and edge cases for `{fn_name}`."""',
+                f"    result = {fn_name}({call_args})",
+                "    assert result is not None",
+                "",
+            ])
+    return {
+        "ok": True,
+        "module_name": module_name,
+        "functions_discovered": [n for n, _ in defs],
+        "code": "\n".join(lines),
+    }
+
+
+def format_python_code_clean(code: str, file_path: str = "<snippet>") -> Dict[str, Any]:
+    """
+    Pure-Python safe formatting & whitespace normalizer:
+      - Converts tabs to 4 spaces
+      - Strips trailing whitespace per line
+      - Normalizes trailing newline to single LF
+    Never alters Python semantics and verifies `ast.parse` after formatting.
+    """
+    original = code or ""
+    cleaned_lines = [ln.rstrip().replace("\t", "    ") for ln in original.splitlines()]
+    while cleaned_lines and cleaned_lines[-1] == "":
+        cleaned_lines.pop()
+    formatted = ("\n".join(cleaned_lines) + "\n") if cleaned_lines else ""
+
+    if formatted:
+        try:
+            ast.parse(formatted, filename=file_path)
+        except SyntaxError as e:
+            return {"ok": False, "changed": False, "error": f"Post-format syntax check failed: {e.msg}", "formatted": original, "diff": ""}
+
+    diff_lines = list(
+        difflib.unified_diff(
+            original.splitlines(),
+            formatted.splitlines(),
+            fromfile=f"a/{file_path}",
+            tofile=f"b/{file_path}",
+            lineterm="",
+        )
+    )
+    return {
+        "ok": True,
+        "file_path": file_path,
+        "changed": formatted != original,
+        "lines_processed": len(cleaned_lines),
+        "diff": "\n".join(diff_lines[:80]),
+        "formatted": formatted,
+    }

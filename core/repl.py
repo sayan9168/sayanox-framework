@@ -35,6 +35,12 @@ Sayanox Interactive Console Commands (Strict Rules Always Enforced):
   dashboard                   - Render lightweight terminal security dashboard
   kb <query>                  - Search local offline Knowledge Base
   chat <question>             - Ask Security Analyst Agent about saved findings
+  code-review <file.py>       - Coding Agent: instant AST & security lint on workspace file
+  team-audit                  - Run phone-safe multi-agent local defensive team audit
+  compliance                  - Run offline OWASP Top 10 (2021) & CIS v8 compliance audit
+  triage-log <file>           - Bounded-memory read-only local security log triage
+  regex <pattern>             - Explain regex pattern & check for ReDoS risk
+  cve-search <query>          - Instant offline search over local config/cve_db.json
   audit [n]                   - Show last n audit entries
   findings                    - Show current session findings count & titles
   report [file.md]            - Render Markdown report for session findings
@@ -190,6 +196,47 @@ class SayanoxREPL:
             from agents.analyst_agent import SecurityAnalystAgent
             ans = SecurityAnalystAgent().chat(rest, max_tokens=128 if self.phone_mode else 256)
             self.output_fn(ans.get("answer", str(ans)))
+            return True
+
+        if cmd == "code-review" and rest:
+            from agents.coding_agent import CodingAgent
+            res = CodingAgent().review_file(rest)
+            self.output_fn(json.dumps(res, indent=2))
+            return True
+
+        if cmd == "team-audit":
+            from agents.team_pipeline import run_local_team_audit
+            res = run_local_team_audit(power_governor=PowerGovernor("ultra_light" if self.phone_mode else getattr(self.policy, "power_profile", "balanced")))
+            self.output_fn(json.dumps({k: v for k, v in res.items() if k != "findings"}, indent=2))
+            return True
+
+        if cmd == "compliance":
+            from agents.compliance_agent import ComplianceAuditAgent
+            from core.memory import get_stored_findings
+            rep = ComplianceAuditAgent().evaluate_findings(self.session_findings or get_stored_findings())
+            self.output_fn(rep.summary)
+            for c in rep.controls:
+                self.output_fn(f"  [{c.status:4s}] {c.code} {c.name} ({c.cis_mapping})")
+            return True
+
+        if cmd == "triage-log" and rest:
+            from agents.log_triage_agent import triage_log_file
+            rep = triage_log_file(rest)
+            self.output_fn(json.dumps(rep.__dict__, indent=2))
+            return True
+
+        if cmd == "regex" and rest:
+            from core.regex_explainer import explain_regex_pattern
+            rx = explain_regex_pattern(rest)
+            self.output_fn(f"Pattern: {rx.pattern} | Valid: {rx.valid} | Groups: {rx.groups_count} | ReDoS Risk: {rx.redos_warning}")
+            for t in rx.tokens_explained[:20]:
+                self.output_fn(f"  {t['token']:10s} -> {t['meaning']}")
+            return True
+
+        if cmd == "cve-search":
+            from vuln.cve_local_tool import search_local_cves
+            res = search_local_cves(rest)
+            self.output_fn(json.dumps(res, indent=2))
             return True
 
         if cmd == "audit":

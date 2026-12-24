@@ -123,3 +123,30 @@
 - [x] **Phone-Friendly Lightweight Terminal Dashboard (`--dashboard`):** Pure-Python Unicode/ANSI dashboard rendering posture score, severity breakdown, live CPU/RAM/battery power profile, sessions, and audit chain integrity (`reporting/terminal_dashboard.py`).
 - [x] **Encrypted Backup & Restore Manager (`--backup`, `--restore`):** Packages local sessions, memory, and audit logs into a passphrase-encrypted `.sayanox.bak` archive (Fernet or pure-Python PBKDF2-HMAC) with zip-slip path protection for safe Termux ↔ Kali NetHunter migration (`core/backup.py`).
 
+---
+
+## ⚡ Phase 5: Deep Coding Tools, Compliance, Log Triage & Termux Share (v5)
+
+## 💻 Advanced Coding Agent & Secure Developer Tools
+- [x] **Auto Pytest Unit-Test Skeleton Generator (`--code-tests`):** Statically parses Python AST function definitions to produce clean, runnable `pytest` skeletons with optional HITL workspace write (`agents/coding_agent.py`).
+- [x] **Pure-Python Code Whitespace & Indent Formatter (`--code-format`):** Normalizes tabs to 4 spaces, strips trailing whitespace, verifies `ast.parse`, previews unified diff, and applies edits strictly via HITL (`agents/coding_agent.py`).
+- [x] **Per-Function Cyclomatic Complexity & Refactoring Profiler (`--code-complexity`):** Analyzes Python AST per-function complexity, LOC, parameter count, and suggests concrete refactoring steps (`agents/coding_agent.py`).
+- [x] **Local Git Pre-Commit Secret & Code-Quality Guard (`--pre-commit-check`, `--staged-only`, `--install-hook`):** Fast AST + secret scanner catching hardcoded keys, private key files, oversized files, and unguarded `eval`/`exec`/`shell=True` before commits, with safe `.git/hooks/pre-commit` installer (`core/pre_commit_guard.py`).
+- [x] **Pure-Python Regex Explainer & ReDoS Auditor (`--explain-regex`):** Translates regex syntax into plain language and statically flags catastrophic backtracking nested quantifiers (`core/regex_explainer.py`).
+
+## 🕵️ Expanded Specialist Agents & Multi-Agent Collaboration
+- [x] **Offline OWASP Top 10 (2021) & CIS Controls v8 Compliance Agent (`--compliance-audit`, agent `compliance`):** Maps local/session security findings offline to OWASP 2021 categories and CIS v8 controls with pass/fail readiness score (`agents/compliance_agent.py`).
+- [x] **Phone-Safe Local Security Log Triage Agent (`--triage-log`, agent `log_triage`):** Bounded-memory streaming analyzer (5 MB / 5000 line cap) for `auth.log`, SSHD, and Nginx/Apache access logs detecting failed SSH bursts and suspicious path probes (`agents/log_triage_agent.py`).
+- [x] **Phone-Safe Multi-Agent Local Team Audit Pipeline (`--team-audit`):** Chains `DependencyAgent` → `CodingAgent` → `SystemHardeningAgent` → `ComplianceAuditAgent` → `DefenseHardeningAgent` with PowerGovernor cooperative yield between every stage (`agents/team_pipeline.py`).
+
+## 🛡️ Deeper Defensive Recon & Security Hygiene Audits
+- [x] **HTTP Security Header Baseline Diff & Fix Advisor (`--header-diff`):** Compares authorized URL response headers against strict modern baselines (HSTS, CSP, Nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy, COOP) and emits Nginx hardening directives (`recon/header_diff.py`).
+- [x] **Authorized `robots.txt` Sensitive Path Disclosure Reviewer (`--robots-audit`):** Read-only review of `robots.txt` flagging disclosed internal paths (`/admin`, `/backup`, `/.git`, `/staging`, `/db`) without probing those paths (`recon/robots_audit.py`).
+- [x] **Bounded Multi-Domain TLS Certificate Expiry Calendar (`--tls-calendar`):** Audits up to 10 authorized domains (phone-safe batch), sorts chronologically by expiry, and flags EXPIRED / CRITICAL / WARNING certificates (`recon/tls_expiry_calendar.py`).
+- [x] **Read-Only Server & Env Config Hardening Linter (`--lint-config`):** Pure-Python static hardening linter for `nginx.conf`, `apache2.conf`/`.htaccess`, `sshd_config`, and `.env` (`vuln/config_linter.py`).
+- [x] **Offline Read-Only JWT Structure & Claims Inspector (`--jwt-inspect`):** Decodes JWTs completely offline to detect `alg: none`, missing `exp`/`iss`/`aud`, long TTLs (>30 days), and sensitive fields in plaintext payloads (no cracking/forging) (`vuln/jwt_inspector.py`).
+- [x] **Offline Zero-Leak Secret Entropy & Strength Auditor (`--entropy-check`):** Computes Shannon entropy bits, charset diversity, and dictionary weaknesses strictly locally with redacted output (`vuln/entropy_audit.py`).
+- [x] **Instant Offline Local CVE Search & Validated Updater (`--cve-search`):** Searches `config/cve_db.json` offline by keyword/CVE ID/severity for Termux field work (`vuln/cve_local_tool.py`).
+- [x] **Sanitized Termux-Friendly Shareable Report Bundle (`--share-report`):** Exports redacted Markdown/HTML snapshots in `reports/share/` with SHA-256 integrity manifest, compact digest, and optional `termux-clipboard-set` integration (`reporting/termux_share.py`).
+
+
