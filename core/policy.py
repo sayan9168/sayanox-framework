@@ -30,14 +30,22 @@ HARD_MAX_DEFAULT_CRED_PAIRS = 2
 
 @dataclass
 class StrictPolicy:
-    policy_version: str = "2.0"
+    policy_version: str = "4.0"
     passive_only: bool = False
     require_hitl: bool = True
     require_external_authorization: bool = True
     strict_audit_hash_chain: bool = True
+    phone_mode: bool = False
+    power_profile: str = "balanced"
     allowed_tools: Dict[str, List[str]] = field(default_factory=lambda: {
         "recon": ["subfinder", "amass", "dnsx", "whois", "whatweb", "nmap", "rustscan", "dig", "nslookup"],
         "exploit": ["nmap", "sqlmap", "nikto", "whatweb"],
+        "osint": ["whois", "dig", "nslookup"],
+        "coding": [],
+        "system": [],
+        "analyst": [],
+        "defense": [],
+        "dependency": [],
         "report": [],
     })
     max_requests_per_minute: int = 30
@@ -70,6 +78,12 @@ def load_policy(policy_path: Optional[str] = None) -> StrictPolicy:
     allowed_tools = {
         "recon": [str(t).lower() for t in allowed_tools_raw.get("recon", ["subfinder", "amass", "dnsx", "whois", "whatweb", "nmap", "rustscan", "dig", "nslookup"])],
         "exploit": [str(t).lower() for t in allowed_tools_raw.get("exploit", ["nmap", "sqlmap", "nikto", "whatweb"])],
+        "osint": [str(t).lower() for t in allowed_tools_raw.get("osint", ["whois", "dig", "nslookup"])],
+        "coding": [str(t).lower() for t in allowed_tools_raw.get("coding", [])],
+        "system": [str(t).lower() for t in allowed_tools_raw.get("system", [])],
+        "analyst": [str(t).lower() for t in allowed_tools_raw.get("analyst", [])],
+        "defense": [str(t).lower() for t in allowed_tools_raw.get("defense", [])],
+        "dependency": [str(t).lower() for t in allowed_tools_raw.get("dependency", [])],
         "report": [str(t).lower() for t in allowed_tools_raw.get("report", [])],
     }
 
@@ -84,11 +98,13 @@ def load_policy(policy_path: Optional[str] = None) -> StrictPolicy:
     allowed_targets = [str(t).strip().lower() for t in allowed_targets_raw if str(t).strip()]
 
     return StrictPolicy(
-        policy_version=str(raw.get("policy_version", "2.0")),
+        policy_version=str(raw.get("policy_version", "4.0")),
         passive_only=bool(raw.get("passive_only", False)),
         require_hitl=True,  # HARD INVARIANT: cannot be disabled via YAML
         require_external_authorization=bool(raw.get("require_external_authorization", True)),
         strict_audit_hash_chain=bool(raw.get("strict_audit_hash_chain", True)),
+        phone_mode=bool(raw.get("phone_mode", False)),
+        power_profile=str(raw.get("power_profile", "balanced")).lower(),
         allowed_tools=allowed_tools,
         max_requests_per_minute=max_rpm,
         min_active_delay_seconds=min_delay,

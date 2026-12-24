@@ -1,0 +1,51 @@
+# Sayanox Framework - Power & Resource Profiles (Phone / Termux First!)
+# Designed so mobile devices (Termux on Android / Kali NetHunter) stay cool, responsive, and battery-safe.
+
+profiles:
+  ultra_light:
+    description: "Minimal CPU/RAM/battery footprint for budget phones running Termux"
+    max_threads: 1
+    min_active_delay_seconds: 1.0
+    max_requests_per_minute: 15
+    max_cpu_percent: 70.0
+    max_ram_percent: 60.0
+    min_battery_percent: 20.0
+    yield_between_steps_seconds: 0.25
+    prefer_builtin_fallbacks: true
+    max_llm_tokens: 160
+    max_kb_docs: 25
+    max_file_scan_kb: 128
+    allow_heavy_parallel_tools: false
+
+  balanced:
+    description: "Phone-friendly default balancing speed and low thermal/RAM load"
+    max_threads: 2
+    min_active_delay_seconds: 0.5
+    max_requests_per_minute: 30
+    max_cpu_percent: 80.0
+    max_ram_percent: 72.0
+    min_battery_percent: 15.0
+    yield_between_steps_seconds: 0.1
+    prefer_builtin_fallbacks: true
+    max_llm_tokens: 256
+    max_kb_docs: 50
+    max_file_scan_kb: 256
+    allow_heavy_parallel_tools: false
+
+  workstation:
+    description: "Full capability mode for plugged-in Linux / Kali NetHunter devices"
+    max_threads: 4
+    min_active_delay_seconds: 0.25
+    max_requests_per_minute: 60
+    max_cpu_percent: 90.0
+    max_ram_percent: 88.0
+    min_battery_percent: 10.0
+    yield_between_steps_seconds: 0.0
+    prefer_builtin_fallbacks: false
+    max_llm_tokens: 1024
+    max_kb_docs: 200
+    max_file_scan_kb: 512
+    allow_heavy_parallel_tools: true
+
+default_profile: "balanced"
+auto_throttle_on_phone: true

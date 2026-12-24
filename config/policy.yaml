@@ -1,13 +1,15 @@
 # Sayanox Framework - Strict Security Policy (Policy-as-Code)
 # Note: The hardcoded destructive blocklist and mandatory HITL remain non-bypassable invariants.
 
-policy_version: "2.0"
+policy_version: "4.0"
 passive_only: false
 require_hitl: true
 require_external_authorization: true
 strict_audit_hash_chain: true
+phone_mode: false
+power_profile: "balanced"
 
-# Strict allowlists per agent/role
+# Strict allowlists per agent/role (Phase 1-4 multi-agent catalog)
 allowed_tools:
   recon:
     - subfinder
@@ -24,6 +26,15 @@ allowed_tools:
     - sqlmap
     - nikto
     - whatweb
+  osint:
+    - whois
+    - dig
+    - nslookup
+  coding: []
+  system: []
+  analyst: []
+  defense: []
+  dependency: []
   report: []
 
 # Hard safety bounds for active scanning

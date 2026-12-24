@@ -29,6 +29,29 @@ Sayanox Interactive Console Commands (Strict Rules Always Enforced):
   prompt <key>                - Display a configured system prompt
   run <mission text>          - Dispatch mission via Multi-Agent Orchestrator (HITL enforced)
   offline on|off              - Toggle offline heuristic command generation
+  agents                      - List all built-in & plugin specialist agents
+  power                       - Show phone-friendly power profile & CPU/RAM/battery status
+  phone on|off                - Toggle strict ultra-light phone-friendly mode
+  dashboard                   - Render lightweight terminal security dashboard
+  kb <query>                  - Search local offline Knowledge Base
+  chat <question>             - Ask Security Analyst Agent about saved findings
+  code-review <file.py>       - Coding Agent: instant AST & security lint on workspace file
+  team-audit                  - Run phone-safe multi-agent local defensive team audit
+  compliance                  - Run offline OWASP Top 10 (2021) & CIS v8 compliance audit
+  triage-log <file>           - Bounded-memory read-only local security log triage
+  regex <pattern>             - Explain regex pattern & check for ReDoS risk
+  cve-search <query>          - Instant offline search over local config/cve_db.json
+  quick-check                 - 5-second phone health, policy, power & audit chain check
+  threat-model [dir]          - Threat Model Agent: offline STRIDE threat model for workspace
+  docs [dir]                  - Docs Agent: offline workspace Markdown documentation generator
+  poc-explain <topic>         - Safe PoC Explainer Agent: non-destructive plain-language guide
+  network-advice [profile]    - Network Firewall Advisor Agent: advisory-only UFW/iptables/Nginx rules
+  validate-file <file>        - Validate local JSON/YAML/TOML/.env syntax & secret exposure
+  hash-file <file>            - Compute streaming SHA-256/SHA-512 hash of local file
+  defang <indicator>          - Safely defang URL/domain/IP for reports
+  refang <indicator>          - Restore defanged URL/domain/IP
+  search-all <query>          - Universal bounded local search (sessions + audit + KB)
+  code-snapshots [file]       - List Coding Agent workspace code backup snapshots
   audit [n]                   - Show last n audit entries
   findings                    - Show current session findings count & titles
   report [file.md]            - Render Markdown report for session findings
@@ -56,6 +79,7 @@ class SayanoxREPL:
         self.allowed_targets: List[str] = list(self.policy.allowed_targets)
         self.authorized: bool = False
         self.offline_mode: bool = False
+        self.phone_mode: bool = bool(getattr(self.policy, "phone_mode", False))
         self.session_findings: List[dict] = []
         self.running: bool = True
 
@@ -134,6 +158,159 @@ class SayanoxREPL:
                 self.output_fn("[MODE] Local LLM mode enabled.")
             else:
                 self.output_fn(f"[MODE] offline_mode={self.offline_mode}")
+            return True
+
+        if cmd == "agents":
+            from agents.registry import AgentRegistry
+            reg = AgentRegistry()
+            for a in reg.list_agents():
+                self.output_fn(f"  - {a['name']:12s} [{a['cpu_cost']:6s} | ~{a['ram_mb_estimate']}MB] {a['role']}")
+            return True
+
+        if cmd == "power":
+            from core.power_manager import PowerGovernor
+            gov = PowerGovernor("ultra_light" if self.phone_mode else getattr(self.policy, "power_profile", "balanced"))
+            self.output_fn(json.dumps(gov.status_summary(), indent=2))
+            return True
+
+        if cmd == "phone":
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("on", "true", "1"):
+                self.phone_mode = True
+                self.output_fn("[PHONE MODE] Enabled ultra_light profile (max 1 thread, low RAM/battery guard).")
+            elif val in ("off", "false", "0"):
+                self.phone_mode = False
+                self.output_fn("[PHONE MODE] Disabled (balanced profile active).")
+            else:
+                self.output_fn(f"[PHONE MODE] phone_mode={self.phone_mode}")
+            return True
+
+        if cmd == "dashboard":
+            from core.session import SessionManager
+            from reporting.terminal_dashboard import render_terminal_dashboard
+            self.output_fn(render_terminal_dashboard(findings=self.session_findings if self.session_findings else None, session_manager=SessionManager()))
+            return True
+
+        if cmd == "kb" and rest:
+            from core.knowledge_base import LocalKnowledgeBase
+            kb = LocalKnowledgeBase()
+            kb.load()
+            hits = kb.search(rest, top_k=3)
+            if not hits:
+                self.output_fn("[KB] No matching local knowledge base documents.")
+            else:
+                for h in hits:
+                    self.output_fn(f"  [{h.score:.2f}] {h.title} ({h.source_path})\n    {h.snippet}")
+            return True
+
+        if cmd == "chat" and rest:
+            from agents.analyst_agent import SecurityAnalystAgent
+            ans = SecurityAnalystAgent().chat(rest, max_tokens=128 if self.phone_mode else 256)
+            self.output_fn(ans.get("answer", str(ans)))
+            return True
+
+        if cmd == "code-review" and rest:
+            from agents.coding_agent import CodingAgent
+            res = CodingAgent().review_file(rest)
+            self.output_fn(json.dumps(res, indent=2))
+            return True
+
+        if cmd == "team-audit":
+            from agents.team_pipeline import run_local_team_audit
+            res = run_local_team_audit(power_governor=PowerGovernor("ultra_light" if self.phone_mode else getattr(self.policy, "power_profile", "balanced")))
+            self.output_fn(json.dumps({k: v for k, v in res.items() if k != "findings"}, indent=2))
+            return True
+
+        if cmd == "compliance":
+            from agents.compliance_agent import ComplianceAuditAgent
+            from core.memory import get_stored_findings
+            rep = ComplianceAuditAgent().evaluate_findings(self.session_findings or get_stored_findings())
+            self.output_fn(rep.summary)
+            for c in rep.controls:
+                self.output_fn(f"  [{c.status:4s}] {c.code} {c.name} ({c.cis_mapping})")
+            return True
+
+        if cmd == "triage-log" and rest:
+            from agents.log_triage_agent import triage_log_file
+            rep = triage_log_file(rest)
+            self.output_fn(json.dumps(rep.__dict__, indent=2))
+            return True
+
+        if cmd == "regex" and rest:
+            from core.regex_explainer import explain_regex_pattern
+            rx = explain_regex_pattern(rest)
+            self.output_fn(f"Pattern: {rx.pattern} | Valid: {rx.valid} | Groups: {rx.groups_count} | ReDoS Risk: {rx.redos_warning}")
+            for t in rx.tokens_explained[:20]:
+                self.output_fn(f"  {t['token']:10s} -> {t['meaning']}")
+            return True
+
+        if cmd == "cve-search":
+            from vuln.cve_local_tool import search_local_cves
+            res = search_local_cves(rest)
+            self.output_fn(json.dumps(res, indent=2))
+            return True
+
+        if cmd == "quick-check":
+            from core.quick_check import run_phone_quick_check
+            qc = run_phone_quick_check()
+            self.output_fn(f"[QUICK CHECK] OK={qc['ok']} ({qc['elapsed_ms']} ms, profile={qc['power_profile']})")
+            for chk in qc["checks"]:
+                self.output_fn(f"  [{'PASS' if chk['ok'] else 'FAIL'}] {chk['check']}: {chk['detail']}")
+            return True
+
+        if cmd == "threat-model":
+            from agents.threat_model_agent import ThreatModelAgent
+            rep = ThreatModelAgent().analyze_workspace(rest or ".")
+            self.output_fn(rep.markdown)
+            return True
+
+        if cmd == "docs":
+            from agents.docs_agent import DocsGeneratorAgent
+            res = DocsGeneratorAgent().generate_docs_markdown(project_name=rest or None)
+            self.output_fn(res["markdown"])
+            return True
+
+        if cmd == "poc-explain" and rest:
+            from agents.poc_agent import SafePoCExplainerAgent
+            ex = SafePoCExplainerAgent().explain(rest)
+            self.output_fn(f"{ex['title']} [{ex['severity']}]\n{ex['plain_explanation']}\nRemediation:\n  - " + "\n  - ".join(ex["remediation_steps"]))
+            return True
+
+        if cmd == "network-advice":
+            from agents.network_agent import NetworkFirewallAdvisorAgent
+            adv = NetworkFirewallAdvisorAgent().recommend_rules(profile=rest or "web_server")
+            self.output_fn(json.dumps(adv, indent=2))
+            return True
+
+        if cmd == "validate-file" and rest:
+            from core.config_validator import validate_config_file
+            vr = validate_config_file(rest)
+            self.output_fn(json.dumps(vr.__dict__, indent=2))
+            return True
+
+        if cmd == "hash-file" and rest:
+            from vuln.forensic_utils import compute_file_hash
+            self.output_fn(json.dumps(compute_file_hash(rest), indent=2))
+            return True
+
+        if cmd == "defang" and rest:
+            from vuln.forensic_utils import defang_indicator
+            self.output_fn(f"[DEFANGED] {defang_indicator(rest)}")
+            return True
+
+        if cmd == "refang" and rest:
+            from vuln.forensic_utils import refang_indicator
+            self.output_fn(f"[REFANGED] {refang_indicator(rest)}")
+            return True
+
+        if cmd == "search-all" and rest:
+            from core.universal_search import search_everywhere_locally
+            self.output_fn(json.dumps(search_everywhere_locally(rest), indent=2))
+            return True
+
+        if cmd == "code-snapshots":
+            from core.code_snapshots import list_code_snapshots
+            self.output_fn(json.dumps(list_code_snapshots(rel_path=rest or None), indent=2))
             return True
 
         if cmd == "audit":

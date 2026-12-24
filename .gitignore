@@ -11,6 +11,9 @@
 .sayanox_dns_history.json
 .sayanox_sessions/
 .sayanox_schedule.json
+.sayanox_kb/
+.sayanox_code_backups/
+*.sayanox.bak
 *.enc
 
 # Generated artifacts & audit logs
