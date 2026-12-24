@@ -1,0 +1,194 @@
+"""
+Sayanox Framework - Interactive Safety-First Mission Console (REPL)
+Provides an interactive terminal session for running missions, managing strict target scope
+allowlists, executing safe recon/audits, reviewing findings, and generating reports while
+strictly enforcing every safety rule (blocklist, scope guard, HITL y/n/review, policy, audit).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Callable, List, Optional
+
+from core.audit import AuditLogger, DEFAULT_AUDIT_LOGGER
+from core.orchestrator import MultiAgentOrchestrator
+from core.policy import StrictPolicy, load_policy
+from core.prompts import DEFAULT_PROMPT_MANAGER
+from core.safety import validate_target
+
+
+REPL_HELP = """
+Sayanox Interactive Console Commands (Strict Rules Always Enforced):
+  scope show                  - Show current strict allowed_targets scope
+  scope add <target>          - Add an authorized target to strict scope
+  scope clear                 - Clear scope allowlist
+  authorize on|off            - Toggle explicit authorization confirmation for session
+  policy                      - Show active strict security policy
+  prompts                     - List configured YAML prompt keys
+  prompt <key>                - Display a configured system prompt
+  run <mission text>          - Dispatch mission via Multi-Agent Orchestrator (HITL enforced)
+  offline on|off              - Toggle offline heuristic command generation
+  audit [n]                   - Show last n audit entries
+  findings                    - Show current session findings count & titles
+  report [file.md]            - Render Markdown report for session findings
+  help                        - Show this help message
+  exit | quit                 - Exit interactive console
+""".strip()
+
+
+class SayanoxREPL:
+    """Interactive mission console preserving strict safety rules across every command."""
+
+    def __init__(
+        self,
+        orchestrator: Optional[MultiAgentOrchestrator] = None,
+        policy: Optional[StrictPolicy] = None,
+        audit_logger: Optional[AuditLogger] = None,
+        input_fn: Callable[[str], str] = input,
+        output_fn: Callable[[str], None] = print,
+    ) -> None:
+        self.policy = policy or load_policy()
+        self.audit_logger = audit_logger or DEFAULT_AUDIT_LOGGER
+        self.orchestrator = orchestrator or MultiAgentOrchestrator(audit_logger=self.audit_logger)
+        self.input_fn = input_fn
+        self.output_fn = output_fn
+        self.allowed_targets: List[str] = list(self.policy.allowed_targets)
+        self.authorized: bool = False
+        self.offline_mode: bool = False
+        self.session_findings: List[dict] = []
+        self.running: bool = True
+
+    def handle_line(self, raw_line: str) -> bool:
+        """
+        Process a single REPL line. Returns False when exiting (`exit`/`quit`), True otherwise.
+        """
+        line = (raw_line or "").strip()
+        if not line:
+            return True
+
+        parts = line.split()
+        cmd = parts[0].lower()
+        rest = line[len(parts[0]):].strip()
+
+        if cmd in ("exit", "quit"):
+            self.running = False
+            self.output_fn("[SAYANOX] Console closed.")
+            return False
+
+        if cmd == "help":
+            self.output_fn(REPL_HELP)
+            return True
+
+        if cmd == "scope":
+            sub = parts[1].lower() if len(parts) > 1 else "show"
+            if sub == "show":
+                self.output_fn(f"[SCOPE] Allowed targets: {self.allowed_targets or '(none - external targets require --authorized)'}")
+            elif sub == "add" and len(parts) > 2:
+                candidate = parts[2]
+                valid, norm = validate_target(candidate)
+                if not valid:
+                    self.output_fn(f"[SCOPE ERROR] Invalid target rejected: {norm}")
+                else:
+                    if norm not in self.allowed_targets:
+                        self.allowed_targets.append(norm)
+                    self.output_fn(f"[SCOPE] Added '{norm}'. Current scope: {self.allowed_targets}")
+            elif sub == "clear":
+                self.allowed_targets.clear()
+                self.output_fn("[SCOPE] Scope allowlist cleared.")
+            else:
+                self.output_fn("[SCOPE] Usage: scope show | scope add <target> | scope clear")
+            return True
+
+        if cmd == "authorize":
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("on", "true", "yes"):
+                self.authorized = True
+                self.output_fn("[STRICT RULE] Session authorization enabled (you confirm explicit ownership / written permission for scoped targets).")
+            elif val in ("off", "false", "no"):
+                self.authorized = False
+                self.output_fn("[STRICT RULE] Session authorization disabled.")
+            else:
+                self.output_fn(f"[AUTHORIZE] Current authorized flag: {self.authorized}. Usage: authorize on|off")
+            return True
+
+        if cmd == "policy":
+            self.output_fn(json.dumps(self.policy.__dict__, indent=2))
+            return True
+
+        if cmd == "prompts":
+            self.output_fn("Configured prompts: " + ", ".join(DEFAULT_PROMPT_MANAGER.list_keys()))
+            return True
+
+        if cmd == "prompt" and rest:
+            self.output_fn(DEFAULT_PROMPT_MANAGER.get(rest))
+            return True
+
+        if cmd == "offline":
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("on", "true", "1"):
+                self.offline_mode = True
+                self.output_fn("[MODE] Offline heuristic mode enabled.")
+            elif val in ("off", "false", "0"):
+                self.offline_mode = False
+                self.output_fn("[MODE] Local LLM mode enabled.")
+            else:
+                self.output_fn(f"[MODE] offline_mode={self.offline_mode}")
+            return True
+
+        if cmd == "audit":
+            n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+            self.output_fn(json.dumps(self.audit_logger.read_entries(limit=n), indent=2))
+            return True
+
+        if cmd == "findings":
+            if not self.session_findings:
+                self.output_fn("[FINDINGS] No findings recorded in this session yet.")
+            else:
+                for idx, f in enumerate(self.session_findings, 1):
+                    self.output_fn(f"  {idx}. [{f.get('severity', 'INFO')}] {f.get('title', f.get('id', 'Finding'))}")
+            return True
+
+        if cmd == "report":
+            from reporting.markdown_report import render_markdown_report, write_markdown_report
+
+            target_file = rest.strip()
+            md = render_markdown_report(self.session_findings, target=", ".join(self.allowed_targets) or "Session Scope")
+            if target_file:
+                write_markdown_report(self.session_findings, target_file, target=", ".join(self.allowed_targets) or "Session Scope")
+                self.output_fn(f"[REPORT] Saved Markdown report to {target_file}")
+            else:
+                self.output_fn(md)
+            return True
+
+        # Anything starting with `run ` or any free-form mission text
+        mission_text = rest if cmd == "run" and rest else line
+        result = self.orchestrator.run(
+            mission_text,
+            authorized=self.authorized,
+            allowed_targets=self.allowed_targets or None,
+            non_interactive=False,
+            input_fn=self.input_fn,
+            llm_enabled=not self.offline_mode,
+        )
+        if result.report:
+            self.output_fn(result.report)
+        elif result.command:
+            self.output_fn(f"[{result.category.upper()}] Command: {result.command} | Approved: {result.approved} ({result.approval_action})")
+            if result.output:
+                self.output_fn(result.output[:1500])
+        else:
+            self.output_fn(result.output)
+        return True
+
+    def run_forever(self) -> None:
+        """Start the interactive Sayanox REPL loop."""
+        self.output_fn("Sayanox Interactive Console (type 'help' for commands, 'exit' to quit).")
+        while self.running:
+            try:
+                line = self.input_fn("sayanox> ")
+            except EOFError:
+                self.output_fn("\n[SAYANOX] EOF received. Exiting safely.")
+                break
+            if not self.handle_line(line):
+                break

@@ -1,0 +1,41 @@
+# Sayanox Framework - Strict Security Policy (Policy-as-Code)
+# Note: The hardcoded destructive blocklist and mandatory HITL remain non-bypassable invariants.
+
+policy_version: "2.0"
+passive_only: false
+require_hitl: true
+require_external_authorization: true
+strict_audit_hash_chain: true
+
+# Strict allowlists per agent/role
+allowed_tools:
+  recon:
+    - subfinder
+    - amass
+    - dnsx
+    - whois
+    - whatweb
+    - nmap
+    - rustscan
+    - dig
+    - nslookup
+  exploit:
+    - nmap
+    - sqlmap
+    - nikto
+    - whatweb
+  report: []
+
+# Hard safety bounds for active scanning
+limits:
+  max_requests_per_minute: 30
+  min_active_delay_seconds: 0.5
+  max_threads: 4
+  max_dir_paths: 40
+  max_default_cred_pairs: 2
+
+# Optional organizational scope allowlist (empty = operator supplies target + --authorized; non-empty = strictly enforced)
+allowed_targets: []
+
+# Minimum severity that triggers non-zero exit in CI/CD quality gates
+ci_fail_on_severity: "HIGH"

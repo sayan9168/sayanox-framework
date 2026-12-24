@@ -2,95 +2,71 @@
 
 **Autonomous Multi-Agent Cybersecurity Platform powered by Local LLMs & llama.cpp API.**
 
-Sayanox is a lightweight, safety-first multi-agent system designed to run fully offline against a local OpenAI-compatible LLM (llama.cpp, Ollama, LM Studio, etc.).
+Sayanox is a lightweight, safety-first multi-agent system designed to run fully offline against a local OpenAI-compatible LLM (`llama.cpp`, Ollama, LM Studio, etc.) across **Termux**, **Kali NetHunter**, and **standard Linux**.
 
-## Features
+## Strict Safety & Security Rules (Non-Negotiable)
 
-- **Dynamic Tool Installer** – Automatically detects missing tools (`subfinder`, `amass`, `nmap`, …) and attempts installation via `apt` / `pip` / `git`.
-- **Self-Learning Memory** – Persists lessons learned in `.sayanox_memory.json` so the same mistakes are not repeated.
-- **Multi-Agent Routing** – Classifies every mission as `recon`, `exploit`, or `report` and dispatches to the correct specialist agent.
-- **Safety Blocklist** – Hard-coded rejection of destructive commands (`rm -rf`, `mkfs`, `dd`, `shutdown`, …).
-- **Human-in-the-Loop** – Every command is shown and must be approved (`y/n`) before execution.
-- **Local-First** – All inference targets `http://127.0.0.1:8080`. No cloud API keys required.
+Every feature in Sayanox strictly enforces these rules in code, YAML policy, prompts, and CLI execution:
 
-## Architecture
+1. **Hardcoded Blocklist (`core/safety.py`)** — Non-bypassable rejection of destructive commands (`rm -rf`, `mkfs`, `dd`, `shutdown`, `reboot`, `format`, fork bombs, pipe-to-shell), destructive SQL / `sqlmap --drop-*`/`--os-shell`, reverse shells, DoS floods, and brute-force/credential stuffing tools (`hydra`, `medusa`, `--brute`, wordlist stuffing).
+2. **Strict Policy-as-Code (`core/policy.py`, `config/policy.yaml`)** — Enforces `passive_only` mode, per-agent tool allowlists, hard thread/path/rate limits, and organizational target allowlists. Hard invariants (blocklist & HITL) can never be disabled via policy YAML.
+3. **Authorized Target Scope Guard (`core/safety.py`)** — Strict target validation blocks shell injection and unspecified addresses (`0.0.0.0`); active testing against external targets requires explicit `--authorized` confirmation and respects strict `--scope` allowlists.
+4. **Human-in-the-Loop Approval (`y/n/review`) (`core/safety.py`, `core/planner.py`)** — Every active command and multi-step mission plan requires operator approval (`y` / `n` / `review`). Non-interactive mode **always auto-rejects** active execution.
+5. **Safe Non-Destructive Validation & No Credential Stuffing** — PoC probes (`SQLi`, `XSS`, `RCE`), WAF simulation, CORS/Open Redirect checks, TLS/HTTP/DNS/WHOIS hygiene audits, and exposure checks are strictly non-destructive. Default credential exposure audits are strictly bounded to at most 2 factory-default pairs with lockout protection, HITL approval, and **zero** credential stuffing or brute-forcing.
+6. **Rate Limiting & Tamper-Evident Audit Trail (`core/throttle.py`, `core/audit.py`, `core/audit_integrity.py`, `core/vault.py`)** — Active scans enforce rate limits; every decision is recorded in SHA-256 hash-chained `logs/audit.jsonl` with tamper verification (`--verify-audit`); secrets are stored in encrypted `.sayanox_vault.enc` and redacted from all reports, evidence, and alerts.
 
-```
-main.py
- ├── core/
- │    ├── llm_client.py   # Retry + timeout aware client
- │    ├── utils.py        # clean_command, is_safe, ensure_tool_installed
- │    └── memory.py       # Session memory & lessons
- ├── agents/
- │    ├── recon_agent.py  # subfinder / amass / whois / dnsx
- │    ├── exploit_agent.py# nmap / sqlmap / nikto (safe PoC only)
- │    └── report_agent.py # 3-bullet executive summary
- └── config/
-      └── prompts.yaml    # All system prompts (easy to edit)
-```
+## Implemented Features (56 Features — Phase 1 + Phase 2 v2 + Phase 3 v3 in `FEATURES.md`)
 
-## Requirements
+- **Phase 1 Core (34 Features):** Multi-Agent Orchestrator, Local LLM Integration, Small Model Optimization (`Qwen2.5-1.5B`), Context-Aware Memory, Dynamic YAML Prompts, Self-Healing Recovery, Hardcoded Blocklist, Scope Guard, HITL (`y/n/review`), Rate Limiting, Encrypted Credential Vault, Audit Logging, Dynamic Tool Manager & Fallbacks, OSINT Recon (`Shodan`/`Censys`/`VT`, Subdomains, Ports, Tech Stack, DNS History/Wayback), Safe PoC Generator, Automated CVE Mapper, WAF Canary Simulation, Bounded Default-Cred Audit, Context-Aware Dir Discovery, CVSS Risk Scorer, Redacted Evidence Capturer, Executive Summary, Markdown & JSON Reports, Startup Health Check, Battery/Resource Monitor, `nohup` Background Tasks, Modular Plugins, Cross-Platform Compatibility.
+- **Phase 2 Next-Gen v2 (12 Features):** Interactive Mission Console (`--interactive`), Target Session Manager (`--sessions`), TLS/SSL Hygiene Auditor (`--tls-audit`), HTTP Header & Cookie Auditor (`--http-audit`), Safe CORS & Open Redirect Canary Checker (`--cors-audit`, `--open-redirect`), Passive SPF/DMARC Email Security Auditor (`--dns-security`), Full-Scope Authorized Assessment Pipeline (`--assess`), Local LLM Model Router & Offline Engine (`--models`, `--offline`), YAML Strict Policy Engine (`--policy`), Hash-Chained Audit Integrity Verifier (`--verify-audit`), Finding Deduplication/Diff/Remediation Tracker (`--diff-baseline`), OASIS SARIF 2.1.0 Exporter & CI/CD Severity Gate (`--sarif`, `--fail-on-severity`).
+- **Phase 3 Operational Excellence v3 (10 New Features):**
+  - **WHOIS / RDAP Domain Registration Hygiene Auditor (`--whois-audit`)** (`recon/whois_audit.py`)
+  - **Unified Attack Surface & Service Inventory Graph (`--inventory`)** (`recon/service_inventory.py`)
+  - **Defensive Local Secret-Leak Scanner & Public Exposure Hygiene Checker (`--scan-secrets`, `--exposure-audit`)** (`vuln/secret_exposure_audit.py`)
+  - **Structured Mission Plan Generator & Policy-Validated HITL Gate (`--plan`)** (`core/planner.py`)
+  - **Platform-Specific Self-Learning Remediation Advisor (`--remediate-findings`, `--web-server nginx|apache|caddy`)** (`core/remediation_advisor.py`)
+  - **Local / Termux Notification & Secure Webhook Dispatcher (`--notify-test`, `--notifications`)** (`core/notifier.py`)
+  - **Standalone Offline HTML5 Security Report Exporter (`--report-html`)** (`reporting/html_report.py`)
+  - **Multi-Domain Security Posture Scorecard 0–100 A+ to F (`--posture-score`)** (`reporting/posture_score.py`)
+  - **Cron-Free Mission Scheduler (`--schedule-list`, `--schedule-add`, `--schedule-run`)** (`core/scheduler.py`)
+  - **Self-Diagnostics & Safe Auto-Repair Doctor (`--doctor`, `--fix-safe`)** (`core/doctor.py`)
 
-- Python 3.8+
-- `requests`, `PyYAML`
-- A running local LLM server on port **8080** that implements the OpenAI chat completions API.
+## Usage Examples
 
 ```bash
-pip3 install requests pyyaml
+# Environment doctor, strict policy, model discovery & audit integrity
+python3 main.py --doctor --skip-llm-check
+python3 main.py --policy --skip-llm-check
+python3 main.py --models --skip-llm-check
+python3 main.py --verify-audit --skip-llm-check
+
+# Interactive safety-first console (REPL)
+python3 main.py --interactive
+
+# Full safety-gated authorized assessment (generates Markdown + JSON + SARIF)
+python3 main.py --assess 127.0.0.1 --output-dir reports
+
+# Planning, hygiene audits & secret scanning
+python3 main.py --plan "full audit of 127.0.0.1" --offline
+python3 main.py --whois-audit example.com --authorized
+python3 main.py --scan-secrets .
+python3 main.py --exposure-audit http://127.0.0.1
+
+# Scorecard, standalone HTML report, remediation snippets, scheduler & notifications
+python3 main.py --posture-score --skip-llm-check
+python3 main.py --report-html report.html --skip-llm-check
+python3 main.py --remediate-findings --web-server nginx --skip-llm-check
+python3 main.py --schedule-add 127.0.0.1 --interval daily
+python3 main.py --schedule-list --skip-llm-check
+python3 main.py --notify-test "Assessment completed cleanly" --skip-llm-check
 ```
 
-## Installation (Termux / NetHunter / Linux)
+## Running Tests
 
 ```bash
-# 1. Clone
-git clone https://github.com/sayan9168/sayanox-framework.git
-cd sayanox-framework
-
-# 2. Install Python deps
-pip3 install requests pyyaml
-
-# 3. Start your local LLM (example with llama.cpp)
-# ./llama-server -m /path/to/model.gguf --port 8080 --host 127.0.0.1
-
-# 4. Run a mission
-python3 main.py "enumerate subdomains of example.com"
+pytest -v
 ```
-
-### Termux notes
-
-```bash
-pkg update && pkg install python git
-pip install requests pyyaml
-# For some recon tools you may need root or additional packages
-```
-
-## Usage
-
-```bash
-python3 main.py "recon example.com"
-python3 main.py "quick nmap scan of 192.168.1.1"
-python3 main.py "write a report of the last mission"
-```
-
-The framework will:
-
-1. Health-check the local LLM.
-2. Classify the mission.
-3. Generate a single command.
-4. Ask for your approval.
-5. Execute (if approved) and store the result + lessons in memory.
-
-## Safety
-
-- Commands containing any of the following patterns are **always blocked**:
-  `rm -rf`, `mkfs`, `dd`, `shutdown`, `reboot`, `format`
-- Exploit agent is restricted to safe Proof-of-Concept usage only.
-- You remain the final decision maker via the approval prompt.
 
 ## License
 
-MIT – use responsibly and only on systems you own or have explicit permission to test.
-
----
-
-Built with ❤️ for the Sayanox ecosystem.
+MIT – use responsibly and only on systems you own or have explicit written permission to test.

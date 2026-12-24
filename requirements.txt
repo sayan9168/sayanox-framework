@@ -1,2 +1,7 @@
 requests>=2.28.0
 PyYAML>=6.0
+
+# Optional enhancements (graceful stdlib fallbacks built-in if omitted):
+# psutil>=5.9.0
+# cryptography>=41.0.0
+# pytest>=7.0.0
