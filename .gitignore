@@ -5,11 +5,20 @@
 .env
 .env.*
 
-# Runtime memory
+# Runtime memory & state
 .sayanox_memory.json
+.sayanox_vault.enc
+.sayanox_dns_history.json
+*.enc
+
+# Generated artifacts & audit logs
+logs/
+evidence/
+reports/
 
 # Python
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *$py.class
 *.so

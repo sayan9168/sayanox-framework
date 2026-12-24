@@ -1,0 +1,156 @@
+[
+  {
+    "cve_id": "CVE-2024-6387",
+    "product": "openssh",
+    "vendor": "OpenBSD",
+    "max_version": "9.7",
+    "min_version": "8.5",
+    "cvss_score": 8.1,
+    "severity": "HIGH",
+    "description": "OpenSSH regreSSHion signal handler race condition (unauthenticated RCE risk on glibc Linux).",
+    "remediation": "Upgrade OpenSSH to version 9.8p1 or newer and restrict SSH exposure via firewall."
+  },
+  {
+    "cve_id": "CVE-2023-38408",
+    "product": "openssh",
+    "vendor": "OpenBSD",
+    "max_version": "9.3",
+    "min_version": "5.5",
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "description": "OpenSSH forwarded SSH-agent remote code execution via crafted PKCS#11 provider.",
+    "remediation": "Upgrade OpenSSH to 9.3p2 or newer and disable untrusted agent forwarding."
+  },
+  {
+    "cve_id": "CVE-2021-41773",
+    "product": "apache httpd",
+    "vendor": "Apache",
+    "max_version": "2.4.50",
+    "min_version": "2.4.49",
+    "cvss_score": 7.5,
+    "severity": "HIGH",
+    "description": "Apache HTTP Server 2.4.49 path traversal and file disclosure vulnerability.",
+    "remediation": "Upgrade Apache HTTP Server to 2.4.51 or newer and enforce Require all denied on root."
+  },
+  {
+    "cve_id": "CVE-2021-42013",
+    "product": "apache httpd",
+    "vendor": "Apache",
+    "max_version": "2.4.50",
+    "min_version": "2.4.49",
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "description": "Apache HTTP Server 2.4.50 incomplete fix for path traversal and potential RCE.",
+    "remediation": "Upgrade Apache HTTP Server to 2.4.51 or newer."
+  },
+  {
+    "cve_id": "CVE-2024-38476",
+    "product": "apache httpd",
+    "vendor": "Apache",
+    "max_version": "2.4.59",
+    "min_version": "2.4.0",
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "description": "Apache HTTP Server backend output handling information disclosure / SSRF / RCE risk.",
+    "remediation": "Upgrade Apache HTTP Server to 2.4.60 or newer."
+  },
+  {
+    "cve_id": "CVE-2021-23017",
+    "product": "nginx",
+    "vendor": "Nginx",
+    "max_version": "1.20.0",
+    "min_version": "0.6.18",
+    "cvss_score": 7.7,
+    "severity": "HIGH",
+    "description": "Nginx DNS resolver off-by-one heap write vulnerability in ngx_resolver.c.",
+    "remediation": "Upgrade Nginx to 1.20.1 / 1.21.0 or newer."
+  },
+  {
+    "cve_id": "CVE-2022-41741",
+    "product": "nginx",
+    "vendor": "Nginx",
+    "max_version": "1.23.1",
+    "min_version": "1.1.3",
+    "cvss_score": 7.8,
+    "severity": "HIGH",
+    "description": "Nginx mp4 module memory corruption vulnerability.",
+    "remediation": "Upgrade Nginx to 1.23.2 or newer and disable mp4 module if unused."
+  },
+  {
+    "cve_id": "CVE-2011-2523",
+    "product": "vsftpd",
+    "vendor": "vsftpd",
+    "max_version": "2.3.4",
+    "min_version": "2.3.4",
+    "cvss_score": 10.0,
+    "severity": "CRITICAL",
+    "description": "vsftpd 2.3.4 backdoor command execution vulnerability on port 6200.",
+    "remediation": "Upgrade vsftpd immediately to a supported current release."
+  },
+  {
+    "cve_id": "CVE-2019-12815",
+    "product": "proftpd",
+    "vendor": "ProFTPD",
+    "max_version": "1.3.6",
+    "min_version": "1.3.5",
+    "cvss_score": 5.3,
+    "severity": "MEDIUM",
+    "description": "ProFTPD mod_copy arbitrary file copy vulnerability without authentication.",
+    "remediation": "Upgrade ProFTPD to 1.3.7a or newer and disable mod_copy."
+  },
+  {
+    "cve_id": "CVE-2022-0543",
+    "product": "redis",
+    "vendor": "Redis",
+    "max_version": "6.2.6",
+    "min_version": "5.6.0",
+    "cvss_score": 10.0,
+    "severity": "CRITICAL",
+    "description": "Debian/Ubuntu Redis Lua sandbox escape allowing remote code execution.",
+    "remediation": "Upgrade Redis, enable requirepass, and bind strictly to private interfaces."
+  },
+  {
+    "cve_id": "CVE-2023-45133",
+    "product": "postgresql",
+    "vendor": "PostgreSQL",
+    "max_version": "16.0",
+    "min_version": "11.0",
+    "cvss_score": 7.5,
+    "severity": "HIGH",
+    "description": "PostgreSQL extension/scripting privilege escalation and buffer handling flaws in older minor releases.",
+    "remediation": "Apply latest PostgreSQL minor security patches and enforce SCRAM-SHA-256 authentication."
+  },
+  {
+    "cve_id": "CVE-2023-22515",
+    "product": "tomcat",
+    "vendor": "Apache",
+    "max_version": "10.1.13",
+    "min_version": "9.0.0",
+    "cvss_score": 7.5,
+    "severity": "HIGH",
+    "description": "Apache Tomcat information disclosure and request smuggling vulnerabilities in older 9.x/10.x builds.",
+    "remediation": "Upgrade Apache Tomcat to the latest patched release and restrict /manager access."
+  },
+  {
+    "cve_id": "CVE-2024-4577",
+    "product": "php",
+    "vendor": "PHP Group",
+    "max_version": "8.3.7",
+    "min_version": "8.1.0",
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "description": "PHP-CGI argument injection vulnerability on Windows / misconfigured CGI deployments.",
+    "remediation": "Upgrade PHP to 8.3.8+ / 8.2.20+ and disable CGI exposure."
+  },
+  {
+    "cve_id": "CVE-2023-5561",
+    "product": "wordpress",
+    "vendor": "WordPress",
+    "max_version": "6.3.1",
+    "min_version": "5.0.0",
+    "cvss_score": 5.3,
+    "severity": "MEDIUM",
+    "description": "WordPress unauthenticated user enumeration via REST API / author archives in versions prior to 6.3.2.",
+    "remediation": "Upgrade WordPress core to 6.4+ and restrict REST user endpoints."
+  }
+]
