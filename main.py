@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Sayanox Framework - Entry Point
-Autonomous Multi-Agent Cybersecurity Platform powered by Local LLMs.
-Designed for Termux, Kali NetHunter, and standard Linux.
+Autonomous Multi-Agent Cybersecurity & Coding Platform powered by Local LLMs.
+Designed Phone-First for Termux, Kali NetHunter, and standard Linux.
 
 Strict Rules enforced everywhere:
   - Hardcoded destructive command blocklist (non-bypassable)
@@ -10,22 +10,35 @@ Strict Rules enforced everywhere:
   - Authorized target scope verification
   - Human-in-the-loop approval (`y/n/review`) with non-interactive auto-reject
   - Non-destructive defensive hygiene & safe PoC only, NO DoS, NO credential stuffing, NO brute-force
-  - Rate limiting, tamper-evident hash-chained audit logging, and SARIF/CI quality gates
+  - Rate limiting, tamper-evident hash-chained audit logging, SARIF/CI quality gates
+  - Phone-friendly Power Governor (ultra_light / balanced / workstation profiles, RAM/CPU/battery guard)
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import List, Optional
 
+from agents.analyst_agent import SecurityAnalystAgent
 from agents.assessment_pipeline import run_full_assessment
+from agents.coding_agent import CodingAgent, apply_workspace_code_patch
+from agents.defense_agent import DefenseHardeningAgent
+from agents.dependency_agent import DependencyAuditAgent
+from agents.osint_agent import OSINTAgent
+from agents.registry import AgentRegistry
+from agents.system_agent import SystemHardeningAgent
 from core.audit import DEFAULT_AUDIT_LOGGER
 from core.audit_integrity import verify_audit_log
 from core.background_tasks import BackgroundTaskManager
+from core.backup import create_encrypted_backup, restore_encrypted_backup
 from core.doctor import run_doctor_diagnostics
+from core.dry_run import analyze_command_dry_run
 from core.health import run_startup_health_check
+from core.knowledge_base import LocalKnowledgeBase
+from core.llm_benchmark import run_local_llm_benchmark
 from core.llm_client import get_llm_config
 from core.memory import get_recent_lessons, get_recent_history, get_stored_findings
 from core.model_router import discover_local_models
@@ -34,6 +47,7 @@ from core.orchestrator import MultiAgentOrchestrator
 from core.planner import approve_mission_plan, generate_mission_plan
 from core.plugin_manager import PluginManager
 from core.policy import load_policy
+from core.power_manager import PowerGovernor
 from core.remediation_advisor import enrich_findings_with_remediation
 from core.repl import SayanoxREPL
 from core.safety import check_target_authorization, human_in_the_loop_approve
@@ -43,15 +57,20 @@ from core.system_monitor import evaluate_resources, get_resource_snapshot
 from core.tool_manager import DEFAULT_TOOL_MANAGER
 from core.vault import SecureVault
 from recon.dns_archive import lookup_dns_and_archive
+from recon.dns_deep_audit import audit_deep_dns_hygiene
 from recon.http_audit import audit_http_security
+from recon.http_methods_audit import audit_http_methods
 from recon.osint_validator import validate_osint_findings
 from recon.port_scanner import scan_ports
 from recon.service_inventory import build_attack_surface_inventory
 from recon.subdomain_enum import enumerate_subdomains
+from recon.takeover_checker import check_subdomain_takeover_risks
 from recon.tech_detect import detect_technologies
 from recon.tls_audit import audit_tls
 from recon.whois_audit import audit_domain_registration
+from reporting.ci_template import write_github_actions_workflow
 from reporting.evidence_capture import capture_webpage_snapshot
+from reporting.executive_delta import generate_executive_delta_report
 from reporting.finding_tracker import build_remediation_roadmap, deduplicate_findings, diff_findings
 from reporting.html_report import export_html_report, render_html_report
 from reporting.json_export import export_findings_json
@@ -59,6 +78,7 @@ from reporting.markdown_report import render_markdown_report, write_markdown_rep
 from reporting.posture_score import compute_posture_score
 from reporting.risk_scorer import score_findings_list
 from reporting.sarif_export import evaluate_severity_gate, export_findings_sarif
+from reporting.terminal_dashboard import render_terminal_dashboard
 from vuln.cors_redirect_audit import audit_cors_posture, audit_open_redirect
 from vuln.cve_mapper import map_service_to_cves
 from vuln.default_creds import audit_default_credentials
@@ -87,16 +107,44 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--offline", action="store_true", help="Use deterministic offline heuristic engine without LLM.")
     parser.add_argument("--skip-llm-check", action="store_true", help="Skip mandatory local llama.cpp LLM health check.")
     parser.add_argument("--low-resource", action="store_true", help="Force lightweight fallbacks for Termux / NetHunter.")
+    parser.add_argument("--phone-mode", action="store_true", help="Enable strict ultra-light phone mode (1 thread, low RAM/battery guard, cooperative yield).")
+    parser.add_argument("--profile", choices=("ultra_light", "balanced", "workstation"), default=None, help="Phone-friendly power profile (overrides YAML/auto-detect).")
+    parser.add_argument("--power-status", action="store_true", help="Show live power profile limits, CPU/RAM/battery metrics, and recommendations.")
     parser.add_argument("--output-dir", default="reports", help="Output directory for --assess reports (default: reports).")
+
+    # Multi-Agent System & Coding Agent (Phase 4)
+    parser.add_argument("--agents", action="store_true", help="List all built-in specialist agents and modular plugin agents (with phone RAM/CPU cost).")
+    parser.add_argument("--agent", choices=("coding", "system", "analyst", "defense", "dependency", "osint", "recon", "exploit", "report"), default=None, help="Route mission text directly to a chosen specialist agent.")
+    parser.add_argument("--code-review", metavar="FILE", help="Coding Agent: static AST review, complexity & defensive security lint on workspace FILE.")
+    parser.add_argument("--code-explain", metavar="TASK", help="Coding Agent: explain code concept/snippet safely offline or via local LLM.")
+    parser.add_argument("--code-generate", metavar="TASK", help="Coding Agent: generate safe defensive/helper code (use with --code-out for HITL patch write).")
+    parser.add_argument("--code-out", metavar="FILE", default=None, help="Workspace-relative output file for --code-generate (requires diff preview, syntax check & HITL).")
+    parser.add_argument("--self-audit", action="store_true", help="System Hardening Agent: read-only local Termux / Kali NetHunter / Linux host self-audit.")
+    parser.add_argument("--sbom", metavar="MANIFEST", nargs="?", const="requirements.txt", default=None, help="Dependency Audit Agent: offline SBOM audit of requirements.txt or package.json.")
+    parser.add_argument("--chat", metavar="QUESTION", help="Security Analyst Agent: ask questions about saved sessions/findings.")
+    parser.add_argument("--session", metavar="SESSION_ID", default=None, help="Optional session ID for --chat or --playbook.")
+    parser.add_argument("--playbook", action="store_true", help="Defense Hardening Agent: generate platform-specific defensive hardening playbook.")
+
+    # Dry-Run, Local KB, LLM Benchmark & Encrypted Backup (Phase 4)
+    parser.add_argument("--dry-run", metavar="COMMAND", help="Analyze a command's safety, flags, and side effects statically without executing.")
+    parser.add_argument("--kb-search", metavar="QUERY", help="Search local offline BM25/TF-IDF Knowledge Base (bounded for phone RAM).")
+    parser.add_argument("--benchmark", action="store_true", help="Run lightweight local LLM speed, latency, routing & JSON self-benchmark.")
+    parser.add_argument("--backup", metavar="FILE", help="Create passphrase-encrypted backup (.sayanox.bak) of sessions/memory/audit.")
+    parser.add_argument("--restore", metavar="FILE", help="Restore passphrase-encrypted backup (.sayanox.bak) safely into workspace.")
+    parser.add_argument("--passphrase", metavar="PASS", default=None, help="Passphrase for --backup / --restore (or set SAYANOX_BACKUP_PASSPHRASE env var).")
 
     # Recon & OSINT
     parser.add_argument("--subdomains", metavar="DOMAIN", help="Run multi-threaded subdomain enumeration on DOMAIN.")
     parser.add_argument("--ports", metavar="TARGET", help="Run port & service fingerprinting on authorized TARGET.")
     parser.add_argument("--tech", metavar="URL", help="Run web technology stack detection on authorized URL.")
     parser.add_argument("--dns-archive", metavar="DOMAIN", help="Run DNS lookup, local DNS diff, and Wayback archive lookup.")
+    parser.add_argument("--dns-deep", metavar="DOMAIN", help="Run passive deep DNS & email hygiene audit (DKIM, MTA-STS, TLS-RPT, CAA).")
+    parser.add_argument("--takeover-check", metavar="DOMAIN", help="Run passive CNAME subdomain takeover risk audit on authorized DOMAIN.")
+    parser.add_argument("--sub-list", nargs="*", default=None, help="Optional explicit subdomain list for --takeover-check.")
     parser.add_argument("--osint-validate", metavar="INDICATOR", help="Cross-reference IP/domain against Shodan/Censys/VT.")
     parser.add_argument("--tls-audit", metavar="TARGET", help="Run read-only TLS/SSL certificate & cipher hygiene audit.")
     parser.add_argument("--http-audit", metavar="URL", help="Run HTTP security header & cookie posture audit.")
+    parser.add_argument("--http-methods", metavar="URL", help="Run authorized read-only OPTIONS risky methods & deep CSP/cookie audit.")
     parser.add_argument("--dns-security", metavar="DOMAIN", help="Run passive SPF/DMARC/MX email security posture audit.")
     parser.add_argument("--whois-audit", metavar="DOMAIN", help="Run passive RDAP/WHOIS domain registration & DNSSEC hygiene audit.")
     parser.add_argument("--inventory", metavar="SESSION_ID", help="Build unified attack-surface asset inventory from a saved target session.")
@@ -133,6 +181,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--posture-score", action="store_true", help="Compute weighted 0-100 Security Posture Scorecard (A+ to F).")
     parser.add_argument("--export-findings", action="store_true", help="Trigger JSON export of stored memory findings.")
     parser.add_argument("--diff-baseline", metavar="BASELINE_JSON", help="Compare current stored findings against a baseline findings JSON file.")
+    parser.add_argument("--compare-sessions", nargs=2, metavar=("BASELINE_SESSION", "CURRENT_SESSION"), help="Generate Before vs After Executive Delta Report comparing two saved sessions.")
+    parser.add_argument("--init-ci", action="store_true", help="Generate GitHub Actions CI/CD security workflow (.github/workflows/sayanox-security.yml).")
+    parser.add_argument("--dashboard", action="store_true", help="Render lightweight phone-friendly ANSI/Unicode terminal dashboard.")
     parser.add_argument("--evidence-url", metavar="URL", help="Capture a webpage evidence snapshot for URL.")
 
     # Scheduler, System, Doctor, Policy, Audit & Sessions
@@ -160,19 +211,47 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    print("=" * 68)
-    print("  SAYANOX FRAMEWORK v3 (Safety-First Local LLM Security Platform)")
-    print("  Strict Rules: Blocklist | Policy | Scope | HITL | Hash-Chained Audit")
-    print("=" * 68)
+    print("=" * 72)
+    print("  SAYANOX FRAMEWORK v4 (Phone-First Multi-Agent Security & Coding Platform)")
+    print("  Strict Rules: Blocklist | Policy | Scope | HITL | Power Guard | Hash-Chain Audit")
+    print("=" * 72)
 
     policy = load_policy()
     if args.passive_only:
         policy.passive_only = True
+    if args.phone_mode:
+        policy.phone_mode = True
+
+    selected_profile = "ultra_light" if args.phone_mode else (args.profile or policy.power_profile)
+    governor = PowerGovernor(profile_name=selected_profile)
+    if args.phone_mode or args.low_resource:
+        policy.max_threads = min(policy.max_threads, governor.profile.max_threads)
+        policy.max_requests_per_minute = min(policy.max_requests_per_minute, governor.profile.max_requests_per_minute)
+        policy.min_active_delay_seconds = max(policy.min_active_delay_seconds, governor.profile.min_active_delay_seconds)
+    policy.power_profile = governor.profile.name
 
     is_utility_mode = any([
         args.skip_llm_check,
         args.interactive,
         args.offline,
+        args.phone_mode,
+        args.power_status,
+        args.profile,
+        args.agents,
+        args.agent,
+        args.code_review,
+        args.code_explain,
+        args.code_generate,
+        args.self_audit,
+        args.sbom is not None,
+        args.chat,
+        args.playbook,
+        args.dry_run,
+        args.kb_search,
+        args.benchmark,
+        args.backup,
+        args.restore,
+        args.passphrase,
         args.doctor,
         args.health,
         args.resources,
@@ -191,6 +270,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.schedule_add,
         args.inventory,
         args.whois_audit,
+        args.dns_deep,
+        args.takeover_check,
+        args.http_methods,
         args.scan_secrets is not None,
         args.remediate_findings,
         args.notify_test,
@@ -213,6 +295,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.sarif,
         args.report_md,
         args.diff_baseline,
+        args.compare_sessions,
+        args.init_ci,
+        args.dashboard,
         args.evidence_url,
         not args.mission,
     ])
@@ -245,8 +330,170 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.interactive:
         repl = SayanoxREPL(policy=policy, audit_logger=DEFAULT_AUDIT_LOGGER)
+        repl.phone_mode = policy.phone_mode
         repl.run_forever()
         return 0
+
+    if args.power_status:
+        _print_json(governor.status_summary())
+        return 0
+
+    if args.agents:
+        reg = AgentRegistry(power_governor=governor)
+        _print_json({"power_profile": governor.profile.name, "agents": reg.list_agents()})
+        return 0
+
+    if args.code_review:
+        cagent = CodingAgent(max_tokens=governor.profile.max_llm_tokens)
+        res = cagent.review_file(args.code_review)
+        _print_json(res)
+        return 0 if res.get("valid_syntax", False) else 1
+
+    if args.code_explain:
+        cagent = CodingAgent(max_tokens=governor.profile.max_llm_tokens)
+        res = cagent.explain_or_generate(args.code_explain)
+        _print_json(res)
+        return 0
+
+    if args.code_generate:
+        cagent = CodingAgent(max_tokens=governor.profile.max_llm_tokens)
+        res = cagent.explain_or_generate(args.code_generate)
+        if args.code_out:
+            patch_res = apply_workspace_code_patch(
+                rel_path=args.code_out,
+                new_content=res.get("code", ""),
+                workspace_root=os.getcwd(),
+                non_interactive=args.non_interactive,
+                dry_run=False,
+            )
+            _print_json({"generation": res, "patch": patch_res.__dict__})
+            return 0 if (patch_res.approved or args.non_interactive) else 1
+        _print_json(res)
+        return 0
+
+    if args.self_audit:
+        sagent = SystemHardeningAgent()
+        res = sagent.run_audit(workspace_dir=os.getcwd())
+        _print_json(res)
+        return 0
+
+    if args.sbom is not None:
+        dagent = DependencyAuditAgent(workspace_root=os.getcwd())
+        res = dagent.audit(args.sbom)
+        _print_json(res)
+        return 0 if not res.get("errors") else 1
+
+    if args.chat:
+        aagent = SecurityAnalystAgent()
+        max_tok = min(128, governor.profile.max_llm_tokens) if governor.profile.name == "ultra_light" else governor.profile.max_llm_tokens
+        res = aagent.chat(args.chat, session_id=args.session, max_tokens=max_tok)
+        _print_json(res)
+        return 0
+
+    if args.playbook:
+        def_agent = DefenseHardeningAgent()
+        res = def_agent.build_hardening_playbook(session_id=args.session, platform=args.web_server)
+        _print_json(res)
+        return 0
+
+    if args.dry_run:
+        dr = analyze_command_dry_run(args.dry_run)
+        _print_json(dr.__dict__)
+        return 0 if dr.safe_to_preview else 1
+
+    if args.kb_search:
+        kb = LocalKnowledgeBase(max_docs=governor.profile.max_kb_docs)
+        loaded = kb.load(include_builtins=True)
+        hits = kb.search(args.kb_search, top_k=3)
+        _print_json({"loaded_documents": loaded, "query": args.kb_search, "hits": [h.__dict__ for h in hits]})
+        return 0
+
+    if args.benchmark:
+        max_tok = governor.profile.max_llm_tokens
+        bres = run_local_llm_benchmark()
+        _print_json({"power_profile": governor.profile.name, "max_llm_tokens": max_tok, "benchmark": bres.__dict__})
+        return 0
+
+    if args.backup:
+        phrase = args.passphrase or os.environ.get("SAYANOX_BACKUP_PASSPHRASE")
+        if not phrase:
+            print("[STRICT RULE] Provide --passphrase or set SAYANOX_BACKUP_PASSPHRASE for encrypted backup.", file=sys.stderr)
+            return 1
+        try:
+            res = create_encrypted_backup(args.backup, passphrase=phrase, workspace_dir=os.getcwd())
+            _print_json(res)
+            return 0
+        except Exception as e:
+            print(f"[BACKUP ERROR] {e}", file=sys.stderr)
+            return 1
+
+    if args.restore:
+        phrase = args.passphrase or os.environ.get("SAYANOX_BACKUP_PASSPHRASE")
+        if not phrase:
+            print("[STRICT RULE] Provide --passphrase or set SAYANOX_BACKUP_PASSPHRASE for encrypted restore.", file=sys.stderr)
+            return 1
+        try:
+            res = restore_encrypted_backup(args.restore, passphrase=phrase, workspace_dir=os.getcwd())
+            _print_json(res)
+            return 0
+        except Exception as e:
+            print(f"[RESTORE ERROR] {e}", file=sys.stderr)
+            return 1
+
+    if args.dns_deep:
+        res = audit_deep_dns_hygiene(args.dns_deep, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.takeover_check:
+        subs = list(args.sub_list) if args.sub_list else []
+        if not subs:
+            enum_res = enumerate_subdomains(args.takeover_check, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+            subs = enum_res.subdomains or [args.takeover_check]
+        res = check_subdomain_takeover_risks(subs, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.http_methods:
+        res = audit_http_methods(args.http_methods, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.compare_sessions:
+        sess_mgr = SessionManager()
+        base_id, cur_id = args.compare_sessions
+        base_sess = sess_mgr.load_session(base_id)
+        cur_sess = sess_mgr.load_session(cur_id)
+        if not base_sess or not cur_sess:
+            print(f"[ERROR] Could not load sessions '{base_id}' and/or '{cur_id}'.", file=sys.stderr)
+            return 1
+        delta = generate_executive_delta_report(
+            baseline_findings=base_sess.get("findings", []),
+            current_findings=cur_sess.get("findings", []),
+            target=cur_sess.get("target", cur_id),
+            baseline_label=base_id,
+            current_label=cur_id,
+        )
+        print(delta["markdown"])
+        return 0
+
+    if args.init_ci:
+        out_wf = write_github_actions_workflow(
+            fail_on_severity=args.fail_on_severity or policy.ci_fail_on_severity or "HIGH",
+            target=args.target or "127.0.0.1",
+        )
+        print(f"[CI TEMPLATE] GitHub Actions security workflow written to {out_wf}")
+        return 0
+
+    if args.dashboard:
+        print(render_terminal_dashboard(target=args.target or "Stored Assessment Findings"))
+        return 0
+
+    if args.agent and args.mission:
+        reg = AgentRegistry(power_governor=governor)
+        res = reg.dispatch(args.mission, agent_name=args.agent, phone_mode=policy.phone_mode)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
 
     if args.policy:
         _print_json(policy.__dict__)
@@ -614,24 +861,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.mission:
         print('\nUsage: python3 main.py "your mission here"')
         print('Examples:')
+        print('  python3 main.py --phone-mode --power-status')
+        print('  python3 main.py --agents --skip-llm-check')
+        print('  python3 main.py --code-review core/safety.py --skip-llm-check')
+        print('  python3 main.py --self-audit --skip-llm-check')
+        print('  python3 main.py --sbom requirements.txt --skip-llm-check')
+        print('  python3 main.py --dashboard --skip-llm-check')
         print('  python3 main.py --doctor --skip-llm-check')
         print('  python3 main.py --interactive')
         print('  python3 main.py --assess 127.0.0.1 --output-dir reports')
-        print('  python3 main.py --whois-audit example.com --authorized')
-        print('  python3 main.py --scan-secrets .')
-        print('  python3 main.py --plan "full audit of 127.0.0.1" --offline')
-        print('  python3 main.py --posture-score --skip-llm-check')
-        print('  python3 main.py --report-html report.html --skip-llm-check')
         return 0
 
-    if health.resources.should_pause and not args.low_resource:
+    gov_assess = governor.assess(estimated_ram_mb=16.0, cpu_heavy=False)
+    if not gov_assess.can_proceed and not args.low_resource and not args.phone_mode:
+        print("[POWER GUARD PAUSE] " + "; ".join(gov_assess.reasons))
+        return 1
+    if gov_assess.downgraded:
+        print(f"[POWER GUARD] Auto-switched to '{gov_assess.effective_profile.name}' profile: " + "; ".join(gov_assess.reasons))
+
+    if args.agent:
+        reg = AgentRegistry(power_governor=governor)
+        res = reg.dispatch(args.mission, agent_name=args.agent, phone_mode=policy.phone_mode)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if health.resources.should_pause and not args.low_resource and not args.phone_mode:
         print("[RESOURCE PAUSE] " + "; ".join(health.resources.reasons))
         return 1
 
     plugin_mgr = PluginManager()
     plugin_mgr.discover_and_load()
 
-    orchestrator = MultiAgentOrchestrator(policy=policy)
+    orchestrator = MultiAgentOrchestrator(policy=policy, power_governor=governor)
     plugin_mgr.attach_agents_to_orchestrator(orchestrator)
 
     print(f"\n[SAYANOX] Mission received: {args.mission}")

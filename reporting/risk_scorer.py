@@ -156,6 +156,19 @@ def score_finding(finding: Dict[str, Any]) -> Dict[str, Any]:
             i=defaults["I"],
             a=defaults["A"],
         )
+        raw_vtype = str(finding.get("vuln_type", finding.get("type", ""))).strip().lower()
+        explicit_sev = str(finding.get("severity", "")).strip().upper()
+        if raw_vtype not in VULN_TYPE_DEFAULT_METRICS and explicit_sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+            fallback_scores = {"CRITICAL": 9.5, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}
+            sc = fallback_scores[explicit_sev]
+            rs = RiskScore(
+                score=sc,
+                severity=explicit_sev,
+                vector=rs.vector,
+                impact_score=round(sc * 0.6, 2),
+                exploitability_score=round(sc * 0.4, 2),
+                rationale=f"Preserved explicit severity {explicit_sev} ({sc:.1f}).",
+            )
 
     out = dict(finding)
     out["risk_score"] = rs.score

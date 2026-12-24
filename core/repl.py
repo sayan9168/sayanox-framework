@@ -29,6 +29,12 @@ Sayanox Interactive Console Commands (Strict Rules Always Enforced):
   prompt <key>                - Display a configured system prompt
   run <mission text>          - Dispatch mission via Multi-Agent Orchestrator (HITL enforced)
   offline on|off              - Toggle offline heuristic command generation
+  agents                      - List all built-in & plugin specialist agents
+  power                       - Show phone-friendly power profile & CPU/RAM/battery status
+  phone on|off                - Toggle strict ultra-light phone-friendly mode
+  dashboard                   - Render lightweight terminal security dashboard
+  kb <query>                  - Search local offline Knowledge Base
+  chat <question>             - Ask Security Analyst Agent about saved findings
   audit [n]                   - Show last n audit entries
   findings                    - Show current session findings count & titles
   report [file.md]            - Render Markdown report for session findings
@@ -56,6 +62,7 @@ class SayanoxREPL:
         self.allowed_targets: List[str] = list(self.policy.allowed_targets)
         self.authorized: bool = False
         self.offline_mode: bool = False
+        self.phone_mode: bool = bool(getattr(self.policy, "phone_mode", False))
         self.session_findings: List[dict] = []
         self.running: bool = True
 
@@ -134,6 +141,55 @@ class SayanoxREPL:
                 self.output_fn("[MODE] Local LLM mode enabled.")
             else:
                 self.output_fn(f"[MODE] offline_mode={self.offline_mode}")
+            return True
+
+        if cmd == "agents":
+            from agents.registry import AgentRegistry
+            reg = AgentRegistry()
+            for a in reg.list_agents():
+                self.output_fn(f"  - {a['name']:12s} [{a['cpu_cost']:6s} | ~{a['ram_mb_estimate']}MB] {a['role']}")
+            return True
+
+        if cmd == "power":
+            from core.power_manager import PowerGovernor
+            gov = PowerGovernor("ultra_light" if self.phone_mode else getattr(self.policy, "power_profile", "balanced"))
+            self.output_fn(json.dumps(gov.status_summary(), indent=2))
+            return True
+
+        if cmd == "phone":
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("on", "true", "1"):
+                self.phone_mode = True
+                self.output_fn("[PHONE MODE] Enabled ultra_light profile (max 1 thread, low RAM/battery guard).")
+            elif val in ("off", "false", "0"):
+                self.phone_mode = False
+                self.output_fn("[PHONE MODE] Disabled (balanced profile active).")
+            else:
+                self.output_fn(f"[PHONE MODE] phone_mode={self.phone_mode}")
+            return True
+
+        if cmd == "dashboard":
+            from core.session import SessionManager
+            from reporting.terminal_dashboard import render_terminal_dashboard
+            self.output_fn(render_terminal_dashboard(findings=self.session_findings if self.session_findings else None, session_manager=SessionManager()))
+            return True
+
+        if cmd == "kb" and rest:
+            from core.knowledge_base import LocalKnowledgeBase
+            kb = LocalKnowledgeBase()
+            kb.load()
+            hits = kb.search(rest, top_k=3)
+            if not hits:
+                self.output_fn("[KB] No matching local knowledge base documents.")
+            else:
+                for h in hits:
+                    self.output_fn(f"  [{h.score:.2f}] {h.title} ({h.source_path})\n    {h.snippet}")
+            return True
+
+        if cmd == "chat" and rest:
+            from agents.analyst_agent import SecurityAnalystAgent
+            ans = SecurityAnalystAgent().chat(rest, max_tokens=128 if self.phone_mode else 256)
+            self.output_fn(ans.get("answer", str(ans)))
             return True
 
         if cmd == "audit":

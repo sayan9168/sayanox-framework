@@ -91,3 +91,35 @@
 - [x] **Multi-Domain Security Posture Scorecard (`--posture-score`):** Computes weighted 0–100 score and Grade (`A+` to `F`) across 6 defensive domains with historical trend comparison (`reporting/posture_score.py`).
 - [x] **Cron-Free Mission Scheduler (`--schedule-list`, `--schedule-add`, `--schedule-run`):** Termux/NetHunter-friendly recurring authorized assessment scheduler with policy & scope validation (`core/scheduler.py`).
 - [x] **Self-Diagnostics, Environment Check & Safe Auto-Repair Doctor (`--doctor`, `--fix-safe`):** Termux, Kali NetHunter, and Linux environment diagnostics with actionable fix hints (`core/doctor.py`).
+
+---
+
+## 📱 Phase 4: Phone-First Power Mode, Specialist Agents & Coding Agent (v4)
+
+## 🔋 Phone-First Low-Resource Power Management (Termux / Android / NetHunter)
+- [x] **Dynamic Power Governor & Profiles (`--phone-mode`, `--profile ultra_light|balanced|workstation`, `--power-status`):** YAML-configurable power profiles (`config/power_profiles.yaml`) that auto-downgrade to `ultra_light` on Termux or under CPU/RAM/battery pressure, enforce strict resource guards, and cooperatively yield between steps so phones stay cool and responsive (`core/power_manager.py`).
+- [x] **Zero-Dependency Pure-Python Fallbacks & Bounded Footprint:** Local BM25/TF-IDF KB, AST code linter, `/proc/net/tcp` socket reader, terminal dashboard, and PBKDF2-HMAC encrypted backup all work offline with bounded RAM/file caps and zero heavy ML packages.
+
+## 🤖 Multi-Agent Specialist Ecosystem & Coding Agent
+- [x] **Unified Multi-Agent Registry & Phone-Safe Dispatcher (`--agents`, `--agent`):** Central catalog and zero-CPU keyword router for 9 built-in specialist agents (`coding`, `system`, `analyst`, `defense`, `dependency`, `osint`, `recon`, `exploit`, `report`) plus dynamic plugin agents with RAM/CPU metadata (`agents/registry.py`).
+- [x] **Safety-First Coding Agent (`--code-review`, `--code-explain`, `--code-generate`, `--code-out`):** Pure-Python AST code review, complexity scoring, defensive security lint (hardcoded secrets, `eval`/`exec`, `shell=True`, unsafe `pickle`), code explanation/generation, and workspace-confined patch writer with path-traversal/symlink guards, `ast.parse` syntax verification, unified diff preview, and mandatory HITL `y/n/review` approval (`agents/coding_agent.py`).
+- [x] **Local Host & Mobile Device Hardening Agent (`--self-audit`):** Read-only self-audit for Termux, Kali NetHunter, and Linux hosts inspecting `sshd_config`, `/proc/net/tcp` listening ports, firewall presence, and sensitive credential file permissions (`agents/system_agent.py`, `vuln/host_hardening_audit.py`).
+- [x] **Security Analyst & Conversational Chat Agent (`--chat`, `--session`):** Plain-language Q&A and finding correlation over saved sessions and local KB docs with low-token phone budgets and offline fallback (`agents/analyst_agent.py`).
+- [x] **Blue-Team Defensive Hardening Agent (`--playbook`):** Generates prioritized, copy-paste defensive hardening playbooks tailored to Nginx, Apache, Caddy, OpenSSH, DNS/Email, and Web security headers (`agents/defense_agent.py`).
+- [x] **Supply-Chain & Local Offline SBOM Audit Agent (`--sbom`):** Audits `requirements.txt` and `package.json` locally for known vulnerable versions, unpinned dependencies, insecure URLs, and path confinement (`agents/dependency_agent.py`).
+- [x] **Phone-Safe Passive OSINT Agent:** Combines IP classification, PTR reverse DNS, passive WHOIS/RDAP, DNS history, and archive lookups with strict scope validation and rate limiting (`agents/osint_agent.py`).
+
+## 🧠 Local AI Utilities & Defensive Recon/Hygiene
+- [x] **Static Command Safety & Side-Effect Dry-Run Analyzer (`--dry-run`):** Analyzes any command's argv structure, shell chaining, risky flags, and side-effect preview statically without executing it (`core/dry_run.py`).
+- [x] **Local Offline BM25/TF-IDF Knowledge Base (`--kb-search`):** Zero-dependency pure-Python lexical search over built-in security playbooks and workspace docs (`.sayanox_kb/`, `FEATURES.md`, `README.md`) with phone-safe RAM caps (`core/knowledge_base.py`).
+- [x] **Lightweight Local LLM Self-Benchmark (`--benchmark`):** Measures local `llama.cpp`/Ollama latency, tokens/sec, routing accuracy, and JSON compliance, and recommends the ideal power profile (`core/llm_benchmark.py`).
+- [x] **Passive CNAME Subdomain Takeover Risk Checker (`--takeover-check`):** Checks authorized subdomains for dangling CNAME pointers and unclaimed cloud/SaaS fingerprints (GitHub Pages, AWS S3, Heroku, Azure, Fastly, Shopify, Zendesk, Vercel) (`recon/takeover_checker.py`).
+- [x] **HTTP Risky Methods, Deep CSP & Cookie Prefix Auditor (`--http-methods`):** Authorized read-only `OPTIONS` check for `PUT`/`DELETE`/`TRACE` plus deep CSP (`unsafe-inline`/`unsafe-eval`/`*`) and cookie flag analysis (`recon/http_methods_audit.py`).
+- [x] **Deep Passive DNS & Email Transport Hygiene Auditor (`--dns-deep`):** Passively audits DKIM common selectors, MTA-STS (`_mta-sts`), SMTP TLS-RPT (`_smtp._tls`), and CAA records (`recon/dns_deep_audit.py`).
+
+## 📊 Reporting, DevSecOps & Termux Portability
+- [x] **Before vs After Executive Delta Report (`--compare-sessions`):** Compares two saved assessment sessions and generates an executive delta report highlighting resolved issues, new exposures, and Security Posture Score improvement (`reporting/executive_delta.py`).
+- [x] **GitHub Actions CI/CD Workflow Generator (`--init-ci`):** Scaffolds a strict-security `.github/workflows/sayanox-security.yml` with SARIF 2.1.0 upload and `--fail-on-severity` quality gates (`reporting/ci_template.py`).
+- [x] **Phone-Friendly Lightweight Terminal Dashboard (`--dashboard`):** Pure-Python Unicode/ANSI dashboard rendering posture score, severity breakdown, live CPU/RAM/battery power profile, sessions, and audit chain integrity (`reporting/terminal_dashboard.py`).
+- [x] **Encrypted Backup & Restore Manager (`--backup`, `--restore`):** Packages local sessions, memory, and audit logs into a passphrase-encrypted `.sayanox.bak` archive (Fernet or pure-Python PBKDF2-HMAC) with zip-slip path protection for safe Termux ↔ Kali NetHunter migration (`core/backup.py`).
+

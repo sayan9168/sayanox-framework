@@ -22,6 +22,7 @@ from core.llm_optimizer import heuristic_route_mission
 from core.memory import get_recent_lessons, get_recent_history, learn_from_session
 from core.model_router import offline_generate_command
 from core.policy import StrictPolicy, evaluate_command_against_policy, load_policy
+from core.power_manager import PowerGovernor
 from core.prompts import DEFAULT_PROMPT_MANAGER, PromptManager
 from core.recovery import classify_tool_error
 from core.safety import (
@@ -135,6 +136,7 @@ class MultiAgentOrchestrator:
         rate_limiter: Optional[RateLimiter] = None,
         memory_file: Optional[str] = None,
         policy: Optional[StrictPolicy] = None,
+        power_governor: Optional[PowerGovernor] = None,
     ) -> None:
         self.ask_fn = ask_fn or ask_ai
         self.prompt_manager = prompt_manager or DEFAULT_PROMPT_MANAGER
@@ -142,6 +144,7 @@ class MultiAgentOrchestrator:
         self.rate_limiter = rate_limiter or DEFAULT_ACTIVE_RATE_LIMITER
         self.memory_file = memory_file
         self.policy = policy or load_policy()
+        self.power_governor = power_governor
         self._custom_agents: Dict[str, Callable[[str], str]] = {}
 
     def register_agent(self, name: str, handler: Callable[[str], str]) -> None:
@@ -171,6 +174,21 @@ class MultiAgentOrchestrator:
         Execute a mission end-to-end through strict routing, safety, HITL approval,
         execution, reporting, audit logging, and memory update.
         """
+        if self.power_governor is not None:
+            gov_check = self.power_governor.assess(estimated_ram_mb=16.0, cpu_heavy=False)
+            if not gov_check.can_proceed:
+                return MissionResult(
+                    mission=mission,
+                    category="governor",
+                    target=target,
+                    approved=False,
+                    approval_action="resource_paused",
+                    output="[PHONE GUARD PAUSED] " + "; ".join(gov_check.reasons),
+                )
+            if gov_check.effective_profile.prefer_builtin_fallbacks:
+                small_model = True
+                self.power_governor.cooperative_yield()
+
         extracted_target = target or extract_target_hint(mission)
         category = route_mission(
             mission,
