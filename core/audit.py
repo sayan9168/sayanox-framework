@@ -1,11 +1,12 @@
 """
-Sayanox Framework - Structured Audit Logging
+Sayanox Framework - Structured Audit Logging (Hash-Chained)
 Records every proposed command, safety decision, human approval, and execution outcome
-for post-mission security auditing.
+for post-mission security auditing. Supports tamper-evident SHA-256 hash chaining.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -13,16 +14,42 @@ from typing import Any, Dict, List, Optional
 
 
 DEFAULT_AUDIT_LOG = os.path.join("logs", "audit.jsonl")
+GENESIS_HASH = "0" * 64
+
+
+def compute_entry_hash(entry_without_hash: Dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 hash over an audit entry (excluding `entry_hash`)."""
+    payload = {k: v for k, v in entry_without_hash.items() if k != "entry_hash"}
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class AuditLogger:
     """
     Append-only JSONL audit log recording every security-relevant action.
-    Redacts obvious secret tokens before persisting.
+    Supports SHA-256 hash chaining (`prev_hash` -> `entry_hash`) for tamper detection.
     """
 
-    def __init__(self, log_path: str = DEFAULT_AUDIT_LOG) -> None:
+    def __init__(self, log_path: str = DEFAULT_AUDIT_LOG, hash_chain: bool = True) -> None:
         self.log_path = log_path
+        self.hash_chain = hash_chain
+
+    def _last_entry_hash(self) -> str:
+        if not os.path.isfile(self.log_path):
+            return GENESIS_HASH
+        try:
+            with open(self.log_path, "r", encoding="utf-8") as f:
+                last_line = ""
+                for line in f:
+                    if line.strip():
+                        last_line = line.strip()
+            if not last_line:
+                return GENESIS_HASH
+            obj = json.loads(last_line)
+            eh = obj.get("entry_hash")
+            return str(eh) if eh else GENESIS_HASH
+        except Exception:
+            return GENESIS_HASH
 
     def record(
         self,
@@ -50,6 +77,11 @@ class AuditLogger:
             "output_preview": output_preview[:500] if output_preview else "",
             "metadata": metadata or {},
         }
+        if self.hash_chain:
+            prev_hash = self._last_entry_hash()
+            entry["prev_hash"] = prev_hash
+            entry["entry_hash"] = compute_entry_hash(entry)
+
         parent = os.path.dirname(os.path.abspath(self.log_path))
         if parent:
             os.makedirs(parent, exist_ok=True)

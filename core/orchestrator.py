@@ -20,6 +20,8 @@ from core.audit import AuditLogger, DEFAULT_AUDIT_LOGGER
 from core.llm_client import ask_ai
 from core.llm_optimizer import heuristic_route_mission
 from core.memory import get_recent_lessons, get_recent_history, learn_from_session
+from core.model_router import offline_generate_command
+from core.policy import StrictPolicy, evaluate_command_against_policy, load_policy
 from core.prompts import DEFAULT_PROMPT_MANAGER, PromptManager
 from core.recovery import classify_tool_error
 from core.safety import (
@@ -132,12 +134,14 @@ class MultiAgentOrchestrator:
         audit_logger: Optional[AuditLogger] = None,
         rate_limiter: Optional[RateLimiter] = None,
         memory_file: Optional[str] = None,
+        policy: Optional[StrictPolicy] = None,
     ) -> None:
         self.ask_fn = ask_fn or ask_ai
         self.prompt_manager = prompt_manager or DEFAULT_PROMPT_MANAGER
         self.audit_logger = audit_logger or DEFAULT_AUDIT_LOGGER
         self.rate_limiter = rate_limiter or DEFAULT_ACTIVE_RATE_LIMITER
         self.memory_file = memory_file
+        self.policy = policy or load_policy()
         self._custom_agents: Dict[str, Callable[[str], str]] = {}
 
     def register_agent(self, name: str, handler: Callable[[str], str]) -> None:
@@ -213,9 +217,11 @@ class MultiAgentOrchestrator:
                 audit_entries=audit_entries,
             )
 
-        # Generate command from the selected specialist agent
+        # Generate command from the selected specialist agent (or safe offline engine if LLM offline)
         if category in self._custom_agents:
             cmd = self._custom_agents[category](mission)
+        elif not llm_enabled:
+            cmd = offline_generate_command(mission, category=category)
         elif category == "exploit":
             from agents.exploit_agent import generate_command as exploit_cmd
 
@@ -261,8 +267,31 @@ class MultiAgentOrchestrator:
                 audit_entries=audit_entries,
             )
 
-        # Evaluate strict hardcoded blocklist first
-        verdict = check_command_safety(cmd)
+        # Evaluate strict hardcoded blocklist + policy-as-code first
+        policy_ok, policy_msg, verdict = evaluate_command_against_policy(cmd, self.policy, agent_role=category)
+        if not policy_ok:
+            audit_entries.append(
+                self.audit_logger.record(
+                    event_type="policy_blocked",
+                    mission=mission,
+                    target=extracted_target,
+                    command=cmd,
+                    safety_status="BLOCKED",
+                    approved=False,
+                    output_preview=policy_msg,
+                )
+            )
+            return MissionResult(
+                mission=mission,
+                category=category,
+                target=extracted_target,
+                command=cmd,
+                approved=False,
+                approval_action="auto_blocked",
+                output=f"[SAYANOX] {policy_msg}",
+                safety_verdict=verdict,
+                audit_entries=audit_entries,
+            )
         effective_target = extracted_target or verdict.target
         audit_entries.append(
             self.audit_logger.record(

@@ -47,3 +47,27 @@
 - [x] **Background Task Manager:** Runs long-running approved scans in the background with `nohup` support, PID tracking, and strict safety enforcement (`core/background_tasks.py`).
 - [x] **Modular Plugin System:** Dynamically discovers and loads custom agents and tools from `plugins/` without modifying core code (`core/plugin_manager.py`, `plugins/safe_robots_check.py`).
 - [x] **Cross-Platform Compatibility:** Designed for Termux, Kali NetHunter, and standard Linux environments (`core/platform_compat.py`).
+
+---
+
+## 🚀 Phase 2: Next-Gen Capabilities (v2)
+
+## 🔁 Multi-Step Pipelines & Session Management
+- [x] **Interactive Mission Console (REPL):** Safety-first interactive shell (`--interactive`) for managing scope, missions, findings, prompts, and reports under strict blocklist/HITL enforcement (`core/repl.py`).
+- [x] **Target Profile & Session Manager:** Persistent per-target assessment workspaces (`.sayanox_sessions/`) aggregating recon, findings, evidence, and notes across stages (`core/session.py`).
+
+## 🕸️ Expanded Reconnaissance & Defensive Hygiene
+- [x] **TLS / SSL Certificate & Cipher Hygiene Auditor:** Read-only TLS inspection flagging expired/expiring certs, self-signed certs, SANs, and deprecated TLS 1.0/1.1 protocols (`recon/tls_audit.py`).
+- [x] **HTTP Security Headers & Cookie Posture Auditor:** Grades security headers (`HSTS`, `CSP`, `X-Frame-Options`, etc.), audits `Secure`/`HttpOnly`/`SameSite` cookie flags, and flags version disclosure (`recon/http_audit.py`).
+- [x] **Safe CORS Misconfiguration & Open Redirect Canary Checker:** Benign `.invalid` Origin reflection/credentials audit and non-following (`allow_redirects=False`) open redirect canary check (`vuln/cors_redirect_audit.py`).
+- [x] **Passive DNS & Email Security Posture Checker:** Defensive passive audit of SPF (`+all`/missing), DMARC (`p=none`/missing), and MX hygiene (`vuln/dns_security_audit.py`).
+
+## 🤖 Orchestration, Policy-as-Code & Resilience
+- [x] **Automated Full-Scope Authorized Assessment Pipeline (`--assess`):** End-to-end safety-gated assessment pipeline executing recon, hygiene audits, CVE mapping, scoring, and Markdown/JSON/SARIF report generation (`agents/assessment_pipeline.py`).
+- [x] **Local LLM Model Router & Offline Heuristic Engine (`--models`, `--offline`):** Auto-discovers local `llama.cpp`/Ollama/LM Studio models, tunes prompt tier/token budgets, and provides safe offline command generation (`core/model_router.py`).
+- [x] **Configurable Strict Policy-as-Code Engine (`--policy`):** YAML-driven guardrails (`config/policy.yaml`) enforcing `passive_only`, per-agent tool allowlists, request/path caps, and non-weakenable HITL/blocklist invariants (`core/policy.py`).
+- [x] **Tamper-Evident Hash-Chained Audit Verifier (`--verify-audit`):** SHA-256 hash-chained audit entries with chain integrity verification and post-mission compliance summary (`core/audit.py`, `core/audit_integrity.py`).
+
+## 📊 Finding Lifecycle, SARIF & CI/CD Quality Gates
+- [x] **Findings Deduplication, Trend Diff & Remediation Roadmap Tracker (`--diff-baseline`):** Canonical fingerprinting, deduplication, baseline-vs-current scan diffing (new/remediated/risk delta), and prioritized remediation roadmap (`reporting/finding_tracker.py`).
+- [x] **OASIS SARIF 2.1.0 Exporter & CI/CD Severity Gate (`--sarif`, `--fail-on-severity`):** Exports findings in SARIF 2.1.0 JSON for GitHub Code Scanning / AppSec tools and enforces strict exit-code severity gates (`reporting/sarif_export.py`).

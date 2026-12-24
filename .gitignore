@@ -9,6 +9,7 @@
 .sayanox_memory.json
 .sayanox_vault.enc
 .sayanox_dns_history.json
+.sayanox_sessions/
 *.enc
 
 # Generated artifacts & audit logs
