@@ -492,4 +492,4 @@ def test_cli_phase4_smoke(monkeypatch, tmp_path, capsys):
     assert main.main(["--backup", "test.sayanox.bak", "--passphrase", "pw1234", "--skip-llm-check"]) == 0
     assert main.main(["--restore", "test.sayanox.bak", "--passphrase", "pw1234", "--skip-llm-check"]) == 0
     captured = capsys.readouterr().out
-    assert "SAYANOX FRAMEWORK v5" in captured
+    assert "SAYANOX FRAMEWORK v6" in captured

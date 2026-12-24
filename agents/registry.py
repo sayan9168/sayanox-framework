@@ -26,9 +26,13 @@ from agents.coding_agent import CodingAgent
 from agents.compliance_agent import ComplianceAuditAgent
 from agents.defense_agent import DefenseHardeningAgent
 from agents.dependency_agent import DependencyAuditAgent
+from agents.docs_agent import DocsGeneratorAgent
 from agents.log_triage_agent import triage_log_file
+from agents.network_agent import NetworkFirewallAdvisorAgent
 from agents.osint_agent import OSINTAgent
+from agents.poc_agent import SafePoCExplainerAgent
 from agents.system_agent import SystemHardeningAgent
+from agents.threat_model_agent import ThreatModelAgent
 from core.plugin_manager import PluginManager
 from core.power_manager import PowerGovernor
 
@@ -126,6 +130,46 @@ BUILTIN_AGENT_DESCRIPTORS: Dict[str, AgentDescriptor] = {
         passive_only_capable=True,
         capabilities=["auth_log_triage", "ssh_burst_detection", "http_anomaly_triage"],
     ),
+    "threat_model": AgentDescriptor(
+        name="threat_model",
+        role="Offline STRIDE Threat Modeling Agent",
+        description="Bounded static workspace code/doc analyzer generating defensive STRIDE threat models and trust-boundary advice.",
+        cpu_cost="low",
+        ram_mb_estimate=8.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["stride_threat_model", "asset_discovery", "trust_boundary_review"],
+    ),
+    "docs": AgentDescriptor(
+        name="docs",
+        role="Offline Workspace Documentation Agent",
+        description="Bounded static workspace Markdown & README documentation generator with HITL-gated writes.",
+        cpu_cost="low",
+        ram_mb_estimate=8.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["readme_generator", "markdown_docs", "workspace_overview"],
+    ),
+    "poc": AgentDescriptor(
+        name="poc",
+        role="Safe Non-Destructive PoC & Remediation Explainer",
+        description="Plain-language educational Safe PoC explanations, defensive validation checklists, and fix guidance (strictly non-destructive).",
+        cpu_cost="low",
+        ram_mb_estimate=6.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["safe_poc_explain", "remediation_guide", "owasp_checklist"],
+    ),
+    "network": AgentDescriptor(
+        name="network",
+        role="Defensive Network & Firewall Rule Advisor",
+        description="Advisory-only UFW, iptables, and Nginx allowlisting/rate-limiting rule generator (zero automatic firewall execution).",
+        cpu_cost="low",
+        ram_mb_estimate=6.0,
+        phone_safe=True,
+        passive_only_capable=True,
+        capabilities=["ufw_advice", "iptables_advice", "nginx_ratelimit_advice"],
+    ),
     "recon": AgentDescriptor(
         name="recon",
         role="Reconnaissance Specialist Agent",
@@ -166,6 +210,10 @@ def route_to_agent_name(task: str, available: Optional[Sequence[str]] = None) ->
 
     rules = [
         ("coding", ("code", "python", "script", "refactor", "bug", "lint", "ast", "function", "patch", "implement", "coding agent", "pytest", "unit test")),
+        ("docs", ("readme", "generate docs", "documentation", "docs agent", "write docs", "markdown docs")),
+        ("threat_model", ("stride", "threat model", "threat modeling", "dfd", "trust boundary", "attack surface model")),
+        ("network", ("ufw", "iptables", "firewall rule", "nginx limit", "rate limit config", "network advisor", "port allowlist")),
+        ("poc", ("safe poc explain", "explain poc", "how does sqli work", "explain xss", "safe poc", "poc explainer")),
         ("dependency", ("sbom", "requirement", "package.json", "depend", "supply chain", "pip")),
         ("compliance", ("compliance", "owasp", "cis", "iso", "gdpr", "pci", "checklist")),
         ("log_triage", ("auth.log", "access.log", "triage log", "ssh brute", "log triage", "syslog")),
@@ -208,6 +256,10 @@ class AgentRegistry:
             "dependency": DependencyAuditAgent(workspace_root=self.workspace_root),
             "osint": OSINTAgent(),
             "compliance": ComplianceAuditAgent(),
+            "threat_model": ThreatModelAgent(workspace_root=self.workspace_root),
+            "docs": DocsGeneratorAgent(workspace_root=self.workspace_root),
+            "poc": SafePoCExplainerAgent(),
+            "network": NetworkFirewallAdvisorAgent(),
         }
         self._descriptors: Dict[str, AgentDescriptor] = dict(BUILTIN_AGENT_DESCRIPTORS)
 
@@ -306,6 +358,16 @@ class AgentRegistry:
                 res = agent_obj.audit(manifest)
             elif chosen == "compliance":
                 res = agent_obj.audit_session_or_stored()
+            elif chosen == "threat_model":
+                res = agent_obj.analyze_workspace()
+            elif chosen == "docs":
+                res = agent_obj.generate_docs_markdown()
+            elif chosen == "poc":
+                res = agent_obj.explain(task)
+            elif chosen == "network":
+                low_t = (task or "").lower()
+                prof = "ssh_host" if "ssh" in low_t else ("database_local" if "db" in low_t or "postgres" in low_t else ("termux_dev" if "termux" in low_t else "web_server"))
+                res = agent_obj.recommend_rules(profile=prof)
             elif chosen == "log_triage":
                 import re
                 m = re.search(r"([A-Za-z0-9_./-]+\.log)", task or "")

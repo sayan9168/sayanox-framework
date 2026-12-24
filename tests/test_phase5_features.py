@@ -379,4 +379,4 @@ def test_repl_and_cli_phase5_smoke(monkeypatch, tmp_path, capsys):
     assert main.main(["--tls-calendar", "example.com", "--skip-llm-check"]) == 1  # unauthorized external blocked
 
     captured = capsys.readouterr().out
-    assert "SAYANOX FRAMEWORK v5" in captured
+    assert "SAYANOX FRAMEWORK v6" in captured

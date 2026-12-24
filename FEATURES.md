@@ -149,4 +149,30 @@
 - [x] **Instant Offline Local CVE Search & Validated Updater (`--cve-search`):** Searches `config/cve_db.json` offline by keyword/CVE ID/severity for Termux field work (`vuln/cve_local_tool.py`).
 - [x] **Sanitized Termux-Friendly Shareable Report Bundle (`--share-report`):** Exports redacted Markdown/HTML snapshots in `reports/share/` with SHA-256 integrity manifest, compact digest, and optional `termux-clipboard-set` integration (`reporting/termux_share.py`).
 
+## 🚀 Phase 6 (v6): Expanded Specialist Agents (15 Built-in), Coding Safety Snapshots & Phone Utilities
+
+### 🤖 4 New Offline Defensive & Engineering Specialist Agents (15 Built-in + Modular Plugins)
+- [x] **Offline STRIDE Threat Modeling Agent (`threat_model` / `--threat-model`):** Bounded read-only workspace analyzer that detects assets, maps trust boundaries, generates concrete STRIDE threats and defensive mitigations, and renders a ready-to-save Markdown threat model (`agents/threat_model_agent.py`).
+- [x] **Offline Workspace Documentation & README Generator Agent (`docs` / `--docs-gen`):** Pure-Python AST codebase inspector (max 25 files, 256 KB cap) generating clean Markdown module references & README skeletons offline with HITL-gated writes (`agents/docs_agent.py`).
+- [x] **Safe Non-Destructive PoC & Remediation Explainer Agent (`poc` / `--poc-explain`):** Plain-language educational Safe PoC & remediation guide (`sqli`, `xss`, `rce`, `hsts`, `cors`, `tls`) with strict non-destructive safety guarantees (`agents/poc_agent.py`).
+- [x] **Defensive Network & Firewall Rule Advisor Agent (`network` / `--network-advice`):** Strictly advisory least-privilege UFW, iptables, and Nginx rate-limiting recommendations (`web_server`, `ssh_host`, `database_local`, `termux_dev`) with zero automatic firewall execution (`agents/network_agent.py`).
+
+### 💻 Coding Agent Multi-File Audit, Safe AST Fixes & Snapshot Rollback
+- [x] **Bounded Multi-File Project Code Audit (`--code-audit-dir`):** Phone-safe read-only static AST & security lint across workspace Python files (capped at 30 files) (`agents/coding_agent.py`).
+- [x] **Safe AST Security Fix Suggester (`--code-fix`):** Identifies `eval()`, `shell=True`, and bare `except:` and generates concrete syntax-verified safe replacements + unified diff previews with optional HITL `--code-out` writes (`agents/coding_agent.py`).
+- [x] **Workspace Code Snapshot & HITL Rollback Manager (`--code-snapshots`, `--code-rollback`):** Automatically backs up existing workspace files (bounded max 20 snapshots in `.sayanox_code_backups/`) before any Coding Agent patch and provides diff-previewed HITL-gated rollback (`core/code_snapshots.py`).
+
+### 🛡️ Defensive Recon, Offline Email Forensics & File Integrity
+- [x] **Authorized Read-Only Redirect Chain & HTTPS Hygiene Auditor (`--redirect-chain`):** Traces up to 10 redirect hops on authorized targets, detects HTTP→HTTPS upgrades, HTTPS→HTTP downgrades, external redirects (recorded without fetching out-of-scope hosts), and excessive chains (`recon/redirect_chain.py`).
+- [x] **Offline Email Header & Phishing Hygiene Analyzer (`--analyze-email`):** Bounded read-only `.eml`/raw header forensic analyzer checking SPF/DKIM/DMARC verdicts, `From` vs `Reply-To`/`Return-Path` domain mismatches, `Message-ID`, and `Received` hops (`recon/email_header_audit.py`).
+- [x] **Streaming File Hash & Integrity Verifier (`--hash-file`):** 64 KB chunked SHA-256/SHA-512/MD5 file integrity hash computation with optional `--expected-hash` verification for low-RAM phones (`vuln/forensic_utils.py`).
+- [x] **Safe Indicator Defanger & Refanger (`--defang`, `--refang`):** Neutralizes and restores URLs, domains, emails, and IPv4 addresses for safe report sharing (`vuln/forensic_utils.py`).
+
+### 📱 Phone-First Utilities, Universal Local Search & Redacted CSV Export
+- [x] **5-Second Phone Quick Check (`--quick-check`):** One-command sub-second Termux/Android health check combining PowerGovernor, tamper-evident audit hash-chain verification, strict policy HITL guard, and Workspace Doctor health (`core/quick_check.py`).
+- [x] **Pure-Python Config File Syntax & Secret Validator (`--validate-file`):** Read-only `.json`, `.yaml`, `.toml`, and `.env` parser checking syntax errors, duplicate keys, and redacted hardcoded secrets (`core/config_validator.py`).
+- [x] **Bounded Universal Local Search (`--search-all`):** Instant pure-Python search simultaneously across saved target sessions, audit log tail (500 entries), and local offline Knowledge Base (`core/universal_search.py`).
+- [x] **RFC-4180 Redacted CSV Findings Exporter (`--export-csv`):** Exports findings to spreadsheet-ready CSV with secret redaction and CSV formula-injection neutralization (`=`, `+`, `-`, `@`) (`reporting/csv_export.py`).
+- [x] **HITL-Gated Termux Quick Alias Helper (`--install-alias`):** Safely previews (`--alias-dry-run`) and installs a one-word `sayanox` shortcut alias inside `~/.bashrc` with explicit HITL confirmation and `$HOME` confinement (`core/termux_alias.py`).
+
 

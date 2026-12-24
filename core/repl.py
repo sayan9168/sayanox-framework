@@ -41,6 +41,17 @@ Sayanox Interactive Console Commands (Strict Rules Always Enforced):
   triage-log <file>           - Bounded-memory read-only local security log triage
   regex <pattern>             - Explain regex pattern & check for ReDoS risk
   cve-search <query>          - Instant offline search over local config/cve_db.json
+  quick-check                 - 5-second phone health, policy, power & audit chain check
+  threat-model [dir]          - Threat Model Agent: offline STRIDE threat model for workspace
+  docs [dir]                  - Docs Agent: offline workspace Markdown documentation generator
+  poc-explain <topic>         - Safe PoC Explainer Agent: non-destructive plain-language guide
+  network-advice [profile]    - Network Firewall Advisor Agent: advisory-only UFW/iptables/Nginx rules
+  validate-file <file>        - Validate local JSON/YAML/TOML/.env syntax & secret exposure
+  hash-file <file>            - Compute streaming SHA-256/SHA-512 hash of local file
+  defang <indicator>          - Safely defang URL/domain/IP for reports
+  refang <indicator>          - Restore defanged URL/domain/IP
+  search-all <query>          - Universal bounded local search (sessions + audit + KB)
+  code-snapshots [file]       - List Coding Agent workspace code backup snapshots
   audit [n]                   - Show last n audit entries
   findings                    - Show current session findings count & titles
   report [file.md]            - Render Markdown report for session findings
@@ -237,6 +248,69 @@ class SayanoxREPL:
             from vuln.cve_local_tool import search_local_cves
             res = search_local_cves(rest)
             self.output_fn(json.dumps(res, indent=2))
+            return True
+
+        if cmd == "quick-check":
+            from core.quick_check import run_phone_quick_check
+            qc = run_phone_quick_check()
+            self.output_fn(f"[QUICK CHECK] OK={qc['ok']} ({qc['elapsed_ms']} ms, profile={qc['power_profile']})")
+            for chk in qc["checks"]:
+                self.output_fn(f"  [{'PASS' if chk['ok'] else 'FAIL'}] {chk['check']}: {chk['detail']}")
+            return True
+
+        if cmd == "threat-model":
+            from agents.threat_model_agent import ThreatModelAgent
+            rep = ThreatModelAgent().analyze_workspace(rest or ".")
+            self.output_fn(rep.markdown)
+            return True
+
+        if cmd == "docs":
+            from agents.docs_agent import DocsGeneratorAgent
+            res = DocsGeneratorAgent().generate_docs_markdown(project_name=rest or None)
+            self.output_fn(res["markdown"])
+            return True
+
+        if cmd == "poc-explain" and rest:
+            from agents.poc_agent import SafePoCExplainerAgent
+            ex = SafePoCExplainerAgent().explain(rest)
+            self.output_fn(f"{ex['title']} [{ex['severity']}]\n{ex['plain_explanation']}\nRemediation:\n  - " + "\n  - ".join(ex["remediation_steps"]))
+            return True
+
+        if cmd == "network-advice":
+            from agents.network_agent import NetworkFirewallAdvisorAgent
+            adv = NetworkFirewallAdvisorAgent().recommend_rules(profile=rest or "web_server")
+            self.output_fn(json.dumps(adv, indent=2))
+            return True
+
+        if cmd == "validate-file" and rest:
+            from core.config_validator import validate_config_file
+            vr = validate_config_file(rest)
+            self.output_fn(json.dumps(vr.__dict__, indent=2))
+            return True
+
+        if cmd == "hash-file" and rest:
+            from vuln.forensic_utils import compute_file_hash
+            self.output_fn(json.dumps(compute_file_hash(rest), indent=2))
+            return True
+
+        if cmd == "defang" and rest:
+            from vuln.forensic_utils import defang_indicator
+            self.output_fn(f"[DEFANGED] {defang_indicator(rest)}")
+            return True
+
+        if cmd == "refang" and rest:
+            from vuln.forensic_utils import refang_indicator
+            self.output_fn(f"[REFANGED] {refang_indicator(rest)}")
+            return True
+
+        if cmd == "search-all" and rest:
+            from core.universal_search import search_everywhere_locally
+            self.output_fn(json.dumps(search_everywhere_locally(rest), indent=2))
+            return True
+
+        if cmd == "code-snapshots":
+            from core.code_snapshots import list_code_snapshots
+            self.output_fn(json.dumps(list_code_snapshots(rel_path=rest or None), indent=2))
             return True
 
         if cmd == "audit":

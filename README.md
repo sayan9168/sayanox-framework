@@ -15,7 +15,7 @@ Every feature in Sayanox strictly enforces these rules in code, YAML policy, pro
 5. **Safe Non-Destructive Validation & No Credential Stuffing** — PoC probes (`SQLi`, `XSS`, `RCE`), WAF simulation, CORS/Open Redirect checks, TLS/HTTP/DNS/WHOIS hygiene audits, and exposure checks are strictly non-destructive. Default credential exposure audits are strictly bounded to at most 2 factory-default pairs with lockout protection, HITL approval, and **zero** credential stuffing or brute-forcing.
 6. **Rate Limiting & Tamper-Evident Audit Trail (`core/throttle.py`, `core/audit.py`, `core/audit_integrity.py`, `core/vault.py`)** — Active scans enforce rate limits; every decision is recorded in SHA-256 hash-chained `logs/audit.jsonl` with tamper verification (`--verify-audit`); secrets are stored in encrypted `.sayanox_vault.enc` and redacted from all reports, evidence, and alerts.
 
-## Implemented Features (89 Features — Phase 1 through Phase 5 v5 in `FEATURES.md`)
+## Implemented Features (105 Features — Phase 1 through Phase 6 v6 in `FEATURES.md`)
 
 - **Phase 1 Core (34 Features):** Multi-Agent Orchestrator, Local LLM Integration, Small Model Optimization (`Qwen2.5-1.5B`), Context-Aware Memory, Dynamic YAML Prompts, Self-Healing Recovery, Hardcoded Blocklist, Scope Guard, HITL (`y/n/review`), Rate Limiting, Encrypted Credential Vault, Audit Logging, Dynamic Tool Manager & Fallbacks, OSINT Recon (`Shodan`/`Censys`/`VT`, Subdomains, Ports, Tech Stack, DNS History/Wayback), Safe PoC Generator, Automated CVE Mapper, WAF Canary Simulation, Bounded Default-Cred Audit, Context-Aware Dir Discovery, CVSS Risk Scorer, Redacted Evidence Capturer, Executive Summary, Markdown & JSON Reports, Startup Health Check, Battery/Resource Monitor, `nohup` Background Tasks, Modular Plugins, Cross-Platform Compatibility.
 - **Phase 2 Next-Gen v2 (12 Features):** Interactive Mission Console (`--interactive`), Target Session Manager (`--sessions`), TLS/SSL Hygiene Auditor (`--tls-audit`), HTTP Header & Cookie Auditor (`--http-audit`), Safe CORS & Open Redirect Canary Checker (`--cors-audit`, `--open-redirect`), Passive SPF/DMARC Email Security Auditor (`--dns-security`), Full-Scope Authorized Assessment Pipeline (`--assess`), Local LLM Model Router & Offline Engine (`--models`, `--offline`), YAML Strict Policy Engine (`--policy`), Hash-Chained Audit Integrity Verifier (`--verify-audit`), Finding Deduplication/Diff/Remediation Tracker (`--diff-baseline`), OASIS SARIF 2.1.0 Exporter & CI/CD Severity Gate (`--sarif`, `--fail-on-severity`).
@@ -26,6 +26,11 @@ Every feature in Sayanox strictly enforces these rules in code, YAML policy, pro
   - **Expanded Specialist Agents & Team Pipeline (11 Built-in Agents):** Offline OWASP Top 10 (2021) & CIS v8 Compliance Agent (`--compliance-audit`), Bounded-Memory Local Security Log Triage Agent (`--triage-log`), Phone-Safe Multi-Agent Local Team Audit (`--team-audit`).
   - **Secure Dev & Defensive Hygiene:** Local Git Pre-Commit Secret/AST Guard (`--pre-commit-check`, `--install-hook`), Pure-Python Regex Explainer & ReDoS Checker (`--explain-regex`), Read-Only Nginx/Apache/SSH/.env Config Linter (`--lint-config`), Offline Read-Only JWT Inspector (`--jwt-inspect`), Zero-Leak Secret Entropy Auditor (`--entropy-check`), Instant Offline Local CVE Search (`--cve-search`).
   - **Recon, TLS & Termux Portability:** HTTP Security Header Baseline Diff (`--header-diff`), Authorized `robots.txt` Sensitive Path Reviewer (`--robots-audit`), Bounded Multi-Domain TLS Expiry Calendar (`--tls-calendar`), Sanitized SHA-256 Shareable Report Bundle (`--share-report`).
+- **Phase 6 Expanded Specialist Agents, Code Snapshots & Phone Utilities v6 (16 New Features, 15 Built-in Agents + Modular Plugins):**
+  - **4 New Specialist Agents (15 Built-in Total):** Offline STRIDE Threat Modeling Agent (`threat_model` / `--threat-model`), Offline Workspace Documentation Generator (`docs` / `--docs-gen`), Safe Non-Destructive PoC & Remediation Explainer (`poc` / `--poc-explain`), Advisory-Only Network & Firewall Rule Advisor (`network` / `--network-advice`).
+  - **Coding Agent Safety & Multi-File Upgrades:** Bounded Multi-File Project Audit (`--code-audit-dir`), Safe AST Security Fix Suggester (`--code-fix`), Automatic Pre-Patch Code Snapshots & HITL Rollback (`--code-snapshots`, `--code-rollback`).
+  - **Defensive Recon, Email Forensics & Integrity:** Authorized Redirect Chain & HTTPS Hygiene Auditor (`--redirect-chain`), Offline `.eml` Header Phishing & SPF/DKIM/DMARC Analyzer (`--analyze-email`), Streaming 64 KB File Hash Verifier (`--hash-file`), Safe Indicator Defanger/Refanger (`--defang`, `--refang`).
+  - **Phone-First Utilities & Reporting:** 5-Second Phone Quick Check (`--quick-check`), Pure-Python JSON/YAML/TOML/.env Syntax & Secret Validator (`--validate-file`), Bounded Universal Local Search (`--search-all`), RFC-4180 Redacted CSV Findings Exporter with Formula-Injection Guard (`--export-csv`), HITL-Gated Termux Quick Alias Helper (`--install-alias`).
 
 ## Usage Examples
 
@@ -60,6 +65,21 @@ python3 main.py --init-ci
 python3 main.py --doctor --skip-llm-check
 python3 main.py --interactive
 python3 main.py --assess 127.0.0.1 --output-dir reports
+
+# Phase 6 phone quick-check, 15 specialist agents, code snapshots, forensics & CSV export
+python3 main.py --quick-check --skip-llm-check
+python3 main.py --threat-model core --skip-llm-check
+python3 main.py --docs-gen --skip-llm-check
+python3 main.py --poc-explain sqli --skip-llm-check
+python3 main.py --network-advice ssh_host --skip-llm-check
+python3 main.py --code-audit-dir core --skip-llm-check
+python3 main.py --code-fix core/policy.py --skip-llm-check
+python3 main.py --validate-file config/policy.yaml --skip-llm-check
+python3 main.py --hash-file config/policy.yaml --skip-llm-check
+python3 main.py --defang "https://sub.example.com" --skip-llm-check
+python3 main.py --search-all HSTS --skip-llm-check
+python3 main.py --export-csv findings.csv --skip-llm-check
+python3 main.py --install-alias --alias-dry-run --skip-llm-check
 ```
 
 ## Running Tests

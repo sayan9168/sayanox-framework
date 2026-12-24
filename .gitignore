@@ -12,6 +12,7 @@
 .sayanox_sessions/
 .sayanox_schedule.json
 .sayanox_kb/
+.sayanox_code_backups/
 *.sayanox.bak
 *.enc
 

@@ -27,23 +27,31 @@ from agents.assessment_pipeline import run_full_assessment
 from agents.coding_agent import (
     CodingAgent,
     apply_workspace_code_patch,
+    audit_directory_code,
     format_python_code_clean,
     generate_pytest_skeleton,
     profile_function_complexity,
     resolve_workspace_path,
+    suggest_security_fixes,
 )
 from agents.compliance_agent import ComplianceAuditAgent
 from agents.defense_agent import DefenseHardeningAgent
 from agents.dependency_agent import DependencyAuditAgent
+from agents.docs_agent import DocsGeneratorAgent
 from agents.log_triage_agent import triage_log_file
+from agents.network_agent import NetworkFirewallAdvisorAgent
 from agents.osint_agent import OSINTAgent
+from agents.poc_agent import SafePoCExplainerAgent
 from agents.registry import AgentRegistry
 from agents.system_agent import SystemHardeningAgent
 from agents.team_pipeline import run_local_team_audit
+from agents.threat_model_agent import ThreatModelAgent
 from core.audit import DEFAULT_AUDIT_LOGGER
 from core.audit_integrity import verify_audit_log
 from core.background_tasks import BackgroundTaskManager
 from core.backup import create_encrypted_backup, restore_encrypted_backup
+from core.code_snapshots import list_code_snapshots, rollback_code_snapshot
+from core.config_validator import validate_config_file
 from core.doctor import run_doctor_diagnostics
 from core.dry_run import analyze_command_dry_run
 from core.health import run_startup_health_check
@@ -59,6 +67,7 @@ from core.plugin_manager import PluginManager
 from core.policy import load_policy
 from core.power_manager import PowerGovernor
 from core.pre_commit_guard import install_git_pre_commit_hook, run_pre_commit_guard
+from core.quick_check import run_phone_quick_check
 from core.regex_explainer import explain_regex_pattern
 from core.remediation_advisor import enrich_findings_with_remediation
 from core.repl import SayanoxREPL
@@ -66,15 +75,19 @@ from core.safety import check_target_authorization, human_in_the_loop_approve
 from core.scheduler import ScheduleManager
 from core.session import SessionManager
 from core.system_monitor import evaluate_resources, get_resource_snapshot
+from core.termux_alias import install_termux_alias
 from core.tool_manager import DEFAULT_TOOL_MANAGER
+from core.universal_search import search_everywhere_locally
 from core.vault import SecureVault
 from recon.dns_archive import lookup_dns_and_archive
 from recon.dns_deep_audit import audit_deep_dns_hygiene
+from recon.email_header_audit import audit_email_headers_file
 from recon.header_diff import audit_security_header_diff
 from recon.http_audit import audit_http_security
 from recon.http_methods_audit import audit_http_methods
 from recon.osint_validator import validate_osint_findings
 from recon.port_scanner import scan_ports
+from recon.redirect_chain import trace_redirect_chain
 from recon.robots_audit import audit_robots_txt
 from recon.service_inventory import build_attack_surface_inventory
 from recon.subdomain_enum import enumerate_subdomains
@@ -84,6 +97,7 @@ from recon.tls_audit import audit_tls
 from recon.tls_expiry_calendar import build_tls_expiry_calendar
 from recon.whois_audit import audit_domain_registration
 from reporting.ci_template import write_github_actions_workflow
+from reporting.csv_export import export_findings_to_csv
 from reporting.evidence_capture import capture_webpage_snapshot
 from reporting.executive_delta import generate_executive_delta_report
 from reporting.finding_tracker import build_remediation_roadmap, deduplicate_findings, diff_findings
@@ -103,6 +117,7 @@ from vuln.default_creds import audit_default_credentials
 from vuln.dir_bruteforce import discover_directories
 from vuln.dns_security_audit import audit_dns_email_security
 from vuln.entropy_audit import audit_file_secrets_entropy, audit_secret_entropy
+from vuln.forensic_utils import compute_file_hash, defang_indicator, refang_indicator
 from vuln.jwt_inspector import inspect_jwt_offline
 from vuln.poc_generator import generate_safe_poc
 from vuln.secret_exposure_audit import audit_public_exposure_hygiene, scan_directory_for_secrets
@@ -132,16 +147,24 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--power-status", action="store_true", help="Show live power profile limits, CPU/RAM/battery metrics, and recommendations.")
     parser.add_argument("--output-dir", default="reports", help="Output directory for --assess reports (default: reports).")
 
-    # Multi-Agent System & Coding Agent (Phase 4 + Phase 5)
+    # Multi-Agent System & Coding Agent (Phase 4 + Phase 5 + Phase 6)
     parser.add_argument("--agents", action="store_true", help="List all built-in specialist agents and modular plugin agents (with phone RAM/CPU cost).")
-    parser.add_argument("--agent", choices=("coding", "system", "analyst", "defense", "dependency", "osint", "compliance", "log_triage", "recon", "exploit", "report"), default=None, help="Route mission text directly to a chosen specialist agent.")
+    parser.add_argument("--agent", choices=("coding", "system", "analyst", "defense", "dependency", "osint", "compliance", "log_triage", "threat_model", "docs", "poc", "network", "recon", "exploit", "report"), default=None, help="Route mission text directly to a chosen specialist agent.")
     parser.add_argument("--code-review", metavar="FILE", help="Coding Agent: static AST review, complexity & defensive security lint on workspace FILE.")
+    parser.add_argument("--code-audit-dir", metavar="DIR", nargs="?", const=".", default=None, help="Coding Agent: bounded multi-file read-only project audit on DIR (default: .).")
+    parser.add_argument("--code-fix", metavar="FILE", help="Coding Agent: safe AST security fix suggester & unified diff preview for Python FILE (use --code-out for HITL write).")
+    parser.add_argument("--code-snapshots", metavar="FILE", nargs="?", const="", default=None, help="List saved Coding Agent workspace code backup snapshots.")
+    parser.add_argument("--code-rollback", metavar="FILE", help="Safely restore workspace FILE from its latest code snapshot (requires diff preview & HITL).")
     parser.add_argument("--code-tests", metavar="FILE", help="Coding Agent: auto-generate pytest unit-test skeleton statically from Python FILE.")
     parser.add_argument("--code-format", metavar="FILE", help="Coding Agent: pure-Python clean whitespace/indent formatting preview (use with --code-out for HITL write).")
     parser.add_argument("--code-complexity", metavar="FILE", help="Coding Agent: per-function cyclomatic complexity & LOC refactoring profiler.")
     parser.add_argument("--code-explain", metavar="TASK", help="Coding Agent: explain code concept/snippet safely offline or via local LLM.")
     parser.add_argument("--code-generate", metavar="TASK", help="Coding Agent: generate safe defensive/helper code (use with --code-out for HITL patch write).")
-    parser.add_argument("--code-out", metavar="FILE", default=None, help="Workspace-relative output file for --code-generate/--code-tests/--code-format (requires diff preview, syntax check & HITL).")
+    parser.add_argument("--code-out", metavar="FILE", default=None, help="Workspace-relative output file for --code-generate/--code-tests/--code-format/--code-fix (requires diff preview, syntax check & HITL).")
+    parser.add_argument("--threat-model", metavar="DIR", nargs="?", const=".", default=None, help="Threat Model Agent: offline STRIDE threat model over workspace DIR (default: .).")
+    parser.add_argument("--docs-gen", metavar="DIR", nargs="?", const=".", default=None, help="Docs Agent: offline workspace Markdown/README documentation generator (use --code-out for HITL write).")
+    parser.add_argument("--poc-explain", metavar="TOPIC", help="Safe PoC Explainer Agent: non-destructive plain-language PoC & fix guide (sqli, xss, rce, hsts, cors, tls).")
+    parser.add_argument("--network-advice", metavar="PROFILE", nargs="?", const="web_server", default=None, choices=("web_server", "ssh_host", "database_local", "termux_dev"), help="Network Advisor Agent: advisory-only UFW/iptables/Nginx defensive rule suggestions.")
     parser.add_argument("--self-audit", action="store_true", help="System Hardening Agent: read-only local Termux / Kali NetHunter / Linux host self-audit.")
     parser.add_argument("--sbom", metavar="MANIFEST", nargs="?", const="requirements.txt", default=None, help="Dependency Audit Agent: offline SBOM audit of requirements.txt or package.json.")
     parser.add_argument("--chat", metavar="QUESTION", help="Security Analyst Agent: ask questions about saved sessions/findings.")
@@ -163,6 +186,22 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--severity-filter", choices=("CRITICAL", "HIGH", "MEDIUM", "LOW"), default=None, help="Optional severity filter for --cve-search.")
     parser.add_argument("--share-report", action="store_true", help="Create sanitized, SHA-256 verified shareable report bundle in reports/share/.")
     parser.add_argument("--format", choices=("md", "html"), default="md", help="Output format for --share-report (md or html).")
+
+    # Phase 6 Phone-First Utilities, Forensics, Config Validation & Universal Search
+    parser.add_argument("--quick-check", action="store_true", help="5-second phone quick-check: PowerGovernor, audit hash-chain, strict policy & doctor health.")
+    parser.add_argument("--validate-file", metavar="FILE", help="Pure-Python read-only syntax & secret validator for .json, .yaml, .toml, and .env files.")
+    parser.add_argument("--redirect-chain", metavar="URL", help="Authorized read-only Redirect Chain & HTTPS hygiene auditor (max 10 hops).")
+    parser.add_argument("--analyze-email", metavar="FILE", help="Offline read-only .eml / raw email header phishing & SPF/DKIM/DMARC analyzer.")
+    parser.add_argument("--hash-file", metavar="FILE", help="Streaming SHA-256/SHA-512/MD5 file integrity hash verifier (use --algo & --expected-hash).")
+    parser.add_argument("--algo", choices=("sha256", "sha512", "md5"), default="sha256", help="Hash algorithm for --hash-file (default: sha256).")
+    parser.add_argument("--expected-hash", metavar="DIGEST", default=None, help="Optional expected digest to compare against --hash-file.")
+    parser.add_argument("--defang", metavar="INDICATOR", help="Safely defang URL, domain, email, or IPv4 indicator for safe reporting.")
+    parser.add_argument("--refang", metavar="INDICATOR", help="Restore a defanged URL, domain, email, or IPv4 indicator.")
+    parser.add_argument("--search-all", metavar="QUERY", help="Bounded universal local search across saved sessions, audit log & local Knowledge Base.")
+    parser.add_argument("--export-csv", metavar="FILE", help="Export stored findings to RFC-4180 redacted CSV with formula-injection guard.")
+    parser.add_argument("--install-alias", action="store_true", help="HITL-gated Termux/Linux shell quick-launch alias installer for Sayanox.")
+    parser.add_argument("--alias-name", metavar="NAME", default="sayanox", help="Shortcut command name for --install-alias (default: sayanox).")
+    parser.add_argument("--alias-dry-run", action="store_true", help="Print the Termux alias snippet without modifying ~/.bashrc.")
 
     # Dry-Run, Local KB, LLM Benchmark & Encrypted Backup (Phase 4)
     parser.add_argument("--dry-run", metavar="COMMAND", help="Analyze a command's safety, flags, and side effects statically without executing.")
@@ -254,7 +293,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     print("=" * 74)
-    print("  SAYANOX FRAMEWORK v5 (Phone-First Multi-Agent Security & Coding Platform)")
+    print("  SAYANOX FRAMEWORK v6 (Phone-First Multi-Agent Security & Coding Platform)")
     print("  Strict Rules: Blocklist | Policy | Scope | HITL | Power Guard | Hash-Chain Audit")
     print("=" * 74)
 
@@ -282,11 +321,30 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.agents,
         args.agent,
         args.code_review,
+        args.code_audit_dir is not None,
+        args.code_fix,
+        args.code_snapshots is not None,
+        args.code_rollback,
         args.code_tests,
         args.code_format,
         args.code_complexity,
         args.code_explain,
         args.code_generate,
+        args.threat_model is not None,
+        args.docs_gen is not None,
+        args.poc_explain,
+        args.network_advice is not None,
+        args.quick_check,
+        args.validate_file,
+        args.redirect_chain,
+        args.analyze_email,
+        args.hash_file,
+        args.defang,
+        args.refang,
+        args.search_all,
+        args.export_csv,
+        args.install_alias,
+        args.alias_dry_run,
         args.self_audit,
         args.sbom is not None,
         args.chat,
@@ -401,6 +459,135 @@ def main(argv: Optional[List[str]] = None) -> int:
         reg = AgentRegistry(power_governor=governor)
         _print_json({"power_profile": governor.profile.name, "agents": reg.list_agents()})
         return 0
+
+    if args.quick_check:
+        qc = run_phone_quick_check(workspace_root=os.getcwd())
+        _print_json(qc)
+        return 0 if qc.get("ok") else 1
+
+    if args.threat_model is not None:
+        rep = ThreatModelAgent(workspace_root=os.getcwd()).analyze_workspace(args.threat_model)
+        _print_json(rep.__dict__)
+        return 0
+
+    if args.docs_gen is not None:
+        dres = DocsGeneratorAgent(workspace_root=os.getcwd()).generate_docs_markdown(project_name=args.docs_gen if args.docs_gen != "." else None)
+        if args.code_out:
+            patch_res = apply_workspace_code_patch(
+                rel_path=args.code_out,
+                new_content=dres["markdown"],
+                workspace_root=os.getcwd(),
+                non_interactive=args.non_interactive,
+            )
+            _print_json({"docs": {k: v for k, v in dres.items() if k != "markdown"}, "patch": patch_res.__dict__})
+            return 0 if (patch_res.approved or args.non_interactive) else 1
+        _print_json(dres)
+        return 0
+
+    if args.poc_explain:
+        ex = SafePoCExplainerAgent().explain(args.poc_explain)
+        _print_json(ex)
+        return 0
+
+    if args.network_advice is not None:
+        adv = NetworkFirewallAdvisorAgent().recommend_rules(profile=args.network_advice)
+        _print_json(adv)
+        return 0 if adv.get("ok") else 1
+
+    if args.code_audit_dir is not None:
+        res = audit_directory_code(args.code_audit_dir, workspace_root=os.getcwd())
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.code_fix:
+        allowed_tok, abs_p, info = resolve_workspace_path(args.code_fix, os.getcwd())
+        if not allowed_tok:
+            print(f"[STRICT RULE] {info}", file=sys.stderr)
+            return 1
+        if not os.path.isfile(abs_p):
+            print(f"[ERROR] File not found: {info}", file=sys.stderr)
+            return 1
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read(262_144)
+        res = suggest_security_fixes(content, file_path=info)
+        if args.code_out and res.get("ok") and res.get("fixes_suggested", 0) > 0:
+            patch_res = apply_workspace_code_patch(
+                rel_path=args.code_out,
+                new_content=res["proposed_code"],
+                workspace_root=os.getcwd(),
+                non_interactive=args.non_interactive,
+            )
+            _print_json({"fixes": {k: v for k, v in res.items() if k != "proposed_code"}, "patch": patch_res.__dict__})
+            return 0 if (patch_res.approved or args.non_interactive) else 1
+        _print_json({k: v for k, v in res.items() if k != "proposed_code"})
+        return 0 if res.get("ok") else 1
+
+    if args.code_snapshots is not None:
+        rel_f = args.code_snapshots.strip() or None
+        _print_json(list_code_snapshots(workspace_root=os.getcwd(), rel_path=rel_f))
+        return 0
+
+    if args.code_rollback:
+        rb = rollback_code_snapshot(
+            rel_path=args.code_rollback,
+            workspace_root=os.getcwd(),
+            non_interactive=args.non_interactive,
+        )
+        _print_json(rb)
+        return 0 if rb.get("ok") else 1
+
+    if args.validate_file:
+        vr = validate_config_file(args.validate_file)
+        _print_json(vr.__dict__)
+        return 0 if vr.valid_syntax and not vr.secrets_found else 2
+
+    if args.redirect_chain:
+        rc = trace_redirect_chain(
+            args.redirect_chain,
+            authorized=args.authorized,
+            allowed_targets=args.scope or policy.allowed_targets or None,
+        )
+        _print_json(rc.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in rc.errors) else 1
+
+    if args.analyze_email:
+        em = audit_email_headers_file(args.analyze_email)
+        _print_json(em.__dict__)
+        return 0 if em.valid else 1
+
+    if args.hash_file:
+        hf = compute_file_hash(args.hash_file, algo=args.algo, expected_hash=args.expected_hash)
+        _print_json(hf)
+        return 0 if hf.get("ok") and hf.get("matches", True) else 1
+
+    if args.defang:
+        _print_json({"input": args.defang, "defanged": defang_indicator(args.defang)})
+        return 0
+
+    if args.refang:
+        _print_json({"input": args.refang, "refanged": refang_indicator(args.refang)})
+        return 0
+
+    if args.search_all:
+        sr = search_everywhere_locally(args.search_all)
+        _print_json(sr)
+        return 0 if sr.get("ok") else 1
+
+    if args.export_csv:
+        findings = score_findings_list(deduplicate_findings(get_stored_findings()))
+        res = export_findings_to_csv(findings, args.export_csv)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.install_alias or args.alias_dry_run:
+        ar = install_termux_alias(
+            alias_name=args.alias_name,
+            workspace_root=os.getcwd(),
+            dry_run=args.alias_dry_run,
+            non_interactive=args.non_interactive,
+        )
+        _print_json(ar)
+        return 0 if ar.get("ok") or args.non_interactive else 1
 
     if args.code_review:
         cagent = CodingAgent(max_tokens=governor.profile.max_llm_tokens)

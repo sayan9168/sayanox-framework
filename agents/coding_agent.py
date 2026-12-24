@@ -386,6 +386,13 @@ def apply_workspace_code_patch(
         )
 
     os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    # Auto-snapshot existing file before overwriting (enables instant HITL rollback!)
+    if os.path.isfile(abs_path):
+        try:
+            from core.code_snapshots import create_code_snapshot
+            create_code_snapshot(info, workspace_root=workspace_root, audit_logger=audit)
+        except Exception:
+            pass
     with open(abs_path, "w", encoding="utf-8") as f:
         f.write(new_content)
 
@@ -650,6 +657,150 @@ def format_python_code_clean(code: str, file_path: str = "<snippet>") -> Dict[st
         "file_path": file_path,
         "changed": formatted != original,
         "lines_processed": len(cleaned_lines),
-        "diff": "\n".join(diff_lines[:80]),
+        "diff": "\n".join(list(diff_lines)[:80]),
         "formatted": formatted,
+    }
+
+
+def audit_directory_code(
+    rel_dir: str = ".",
+    workspace_root: Optional[str] = None,
+    max_files: int = 30,
+) -> Dict[str, Any]:
+    """
+    Multi-file phone-safe read-only project code audit (`--code-audit-dir`).
+    Bounded to `max_files` (default 30) inside `workspace_root` so Termux phones stay fast.
+    """
+    root = os.path.abspath(workspace_root or os.getcwd())
+    allowed, abs_dir, norm_rel = resolve_workspace_path(rel_dir, root) if rel_dir != "." else (True, root, ".")
+    if not allowed:
+        return {"ok": False, "error": f"STRICT RULE: {norm_rel}"}
+    if not os.path.isdir(abs_dir):
+        return {"ok": False, "error": f"Directory not found: {norm_rel}"}
+
+    skip_dirs = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", "logs", "reports", ".sayanox_code_backups"}
+    agent = CodingAgent(workspace_root=root)
+    reviews: List[Dict[str, Any]] = []
+    scanned_count = 0
+    high_total = 0
+    med_total = 0
+
+    for dirpath, dirnames, filenames in os.walk(abs_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs and not d.startswith(".sayanox_"))
+        for fn in sorted(filenames):
+            if scanned_count >= max_files:
+                break
+            if not fn.endswith(".py"):
+                continue
+            fp = os.path.join(dirpath, fn)
+            rel = os.path.relpath(fp, root)
+            scanned_count += 1
+            rev = agent.review_file(rel)
+            if rev.get("ok"):
+                issues = rev.get("issues", [])
+                high_c = sum(1 for i in issues if i.get("severity") == "HIGH")
+                med_c = sum(1 for i in issues if i.get("severity") == "MEDIUM")
+                high_total += high_c
+                med_total += med_c
+                if issues or not rev.get("valid_syntax", True):
+                    reviews.append({
+                        "file": rel,
+                        "valid_syntax": rev.get("valid_syntax"),
+                        "lines_of_code": rev.get("lines_of_code"),
+                        "complexity_score": rev.get("complexity_score"),
+                        "issues": issues,
+                        "secrets_found": rev.get("secrets_found", []),
+                    })
+            if scanned_count >= max_files:
+                break
+        if scanned_count >= max_files:
+            break
+
+    return {
+        "ok": True,
+        "directory": norm_rel,
+        "files_audited": scanned_count,
+        "files_with_issues": len(reviews),
+        "high_issues_total": high_total,
+        "medium_issues_total": med_total,
+        "results": reviews,
+    }
+
+
+def suggest_security_fixes(code: str, file_path: str = "<snippet>") -> Dict[str, Any]:
+    """
+    Safe, non-destructive Python code security fix suggester (`--code-fix`).
+    Identifies insecure calls (`eval()`, `exec()`, `subprocess(..., shell=True)`, bare `except:`)
+    and produces concrete safe replacement code + unified diff preview (never modifies disk directly!).
+    """
+    rev = review_python_code(code, file_path=file_path)
+    lines = (code or "").splitlines()
+    fixed_lines = list(lines)
+    applied_fixes: List[Dict[str, Any]] = []
+
+    for iss in rev.issues:
+        ln_idx = iss.line - 1
+        if ln_idx < 0 or ln_idx >= len(fixed_lines):
+            continue
+        orig = fixed_lines[ln_idx]
+        rule = iss.rule
+        if rule == "dangerous_builtin":
+            new_ln = re.sub(r"\beval\s*\(", "ast.literal_eval(", orig)
+            if new_ln != orig:
+                fixed_lines[ln_idx] = new_ln
+                applied_fixes.append({
+                    "line": iss.line,
+                    "rule": rule,
+                    "original": orig.strip(),
+                    "suggested": new_ln.strip(),
+                    "note": "Replaced unsafe eval() with ast.literal_eval() (ensure `import ast` at top of file).",
+                })
+        elif rule == "subprocess_shell_true":
+            new_ln = re.sub(r"shell\s*=\s*True", "shell=False", orig)
+            if new_ln != orig:
+                fixed_lines[ln_idx] = new_ln
+                applied_fixes.append({
+                    "line": iss.line,
+                    "rule": rule,
+                    "original": orig.strip(),
+                    "suggested": new_ln.strip(),
+                    "note": "Disabled shell=True (ensure command argument is passed as a list instead of a shell string).",
+                })
+        elif rule == "bare_except":
+            new_ln = re.sub(r"\bexcept\s*:", "except Exception:", orig)
+            if new_ln != orig:
+                fixed_lines[ln_idx] = new_ln
+                applied_fixes.append({
+                    "line": iss.line,
+                    "rule": rule,
+                    "original": orig.strip(),
+                    "suggested": new_ln.strip(),
+                    "note": "Replaced bare `except:` with `except Exception:`.",
+                })
+
+    proposed_code = "\n".join(fixed_lines) + ("\n" if code.endswith("\n") else "")
+    syntax_ok = True
+    if file_path.endswith(".py") or code.strip():
+        try:
+            ast.parse(proposed_code, filename=file_path)
+        except SyntaxError:
+            syntax_ok = False
+
+    diff = "\n".join(
+        difflib.unified_diff(
+            lines,
+            proposed_code.splitlines(),
+            fromfile=f"a/{file_path}",
+            tofile=f"b/{file_path}",
+            lineterm="",
+        )
+    )
+    return {
+        "ok": True,
+        "file_path": file_path,
+        "fixes_suggested": len(applied_fixes),
+        "syntax_valid_after": syntax_ok,
+        "fixes": applied_fixes,
+        "diff": diff,
+        "proposed_code": proposed_code,
     }
