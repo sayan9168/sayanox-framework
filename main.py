@@ -9,7 +9,7 @@ Strict Rules enforced everywhere:
   - Policy-as-Code guardrails (passive_only, tool allowlists, hard limits, mandatory HITL)
   - Authorized target scope verification
   - Human-in-the-loop approval (`y/n/review`) with non-interactive auto-reject
-  - Non-destructive safe PoC only, NO DoS, NO credential stuffing, NO brute-force
+  - Non-destructive defensive hygiene & safe PoC only, NO DoS, NO credential stuffing, NO brute-force
   - Rate limiting, tamper-evident hash-chained audit logging, and SARIF/CI quality gates
 """
 
@@ -24,29 +24,39 @@ from agents.assessment_pipeline import run_full_assessment
 from core.audit import DEFAULT_AUDIT_LOGGER
 from core.audit_integrity import verify_audit_log
 from core.background_tasks import BackgroundTaskManager
+from core.doctor import run_doctor_diagnostics
 from core.health import run_startup_health_check
 from core.llm_client import get_llm_config
 from core.memory import get_recent_lessons, get_recent_history, get_stored_findings
 from core.model_router import discover_local_models
+from core.notifier import dispatch_alert, read_notifications
 from core.orchestrator import MultiAgentOrchestrator
+from core.planner import approve_mission_plan, generate_mission_plan
 from core.plugin_manager import PluginManager
 from core.policy import load_policy
+from core.remediation_advisor import enrich_findings_with_remediation
 from core.repl import SayanoxREPL
 from core.safety import check_target_authorization, human_in_the_loop_approve
+from core.scheduler import ScheduleManager
 from core.session import SessionManager
 from core.system_monitor import evaluate_resources, get_resource_snapshot
 from core.tool_manager import DEFAULT_TOOL_MANAGER
+from core.vault import SecureVault
 from recon.dns_archive import lookup_dns_and_archive
 from recon.http_audit import audit_http_security
 from recon.osint_validator import validate_osint_findings
 from recon.port_scanner import scan_ports
+from recon.service_inventory import build_attack_surface_inventory
 from recon.subdomain_enum import enumerate_subdomains
 from recon.tech_detect import detect_technologies
 from recon.tls_audit import audit_tls
+from recon.whois_audit import audit_domain_registration
 from reporting.evidence_capture import capture_webpage_snapshot
 from reporting.finding_tracker import build_remediation_roadmap, deduplicate_findings, diff_findings
+from reporting.html_report import export_html_report, render_html_report
 from reporting.json_export import export_findings_json
 from reporting.markdown_report import render_markdown_report, write_markdown_report
+from reporting.posture_score import compute_posture_score
 from reporting.risk_scorer import score_findings_list
 from reporting.sarif_export import evaluate_severity_gate, export_findings_sarif
 from vuln.cors_redirect_audit import audit_cors_posture, audit_open_redirect
@@ -55,6 +65,7 @@ from vuln.default_creds import audit_default_credentials
 from vuln.dir_bruteforce import discover_directories
 from vuln.dns_security_audit import audit_dns_email_security
 from vuln.poc_generator import generate_safe_poc
+from vuln.secret_exposure_audit import audit_public_exposure_hygiene, scan_directory_for_secrets
 from vuln.waf_simulator import simulate_waf_rules
 
 
@@ -67,11 +78,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="sayanox",
         description="Sayanox Framework – Safety-First Local LLM Multi-Agent Cybersecurity Platform",
     )
-    parser.add_argument(
-        "mission",
-        nargs="?",
-        help='Mission description, e.g. "enumerate subdomains of example.com"',
-    )
+    parser.add_argument("mission", nargs="?", help='Mission description, e.g. "enumerate subdomains of example.com"')
     parser.add_argument("--interactive", "-i", action="store_true", help="Launch safety-first interactive mission console (REPL).")
     parser.add_argument("--authorized", action="store_true", help="Confirm explicit authorization to test target.")
     parser.add_argument("--scope", nargs="*", default=None, help="Strict allowed_targets allowlist (domains or CIDR ranges).")
@@ -91,10 +98,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tls-audit", metavar="TARGET", help="Run read-only TLS/SSL certificate & cipher hygiene audit.")
     parser.add_argument("--http-audit", metavar="URL", help="Run HTTP security header & cookie posture audit.")
     parser.add_argument("--dns-security", metavar="DOMAIN", help="Run passive SPF/DMARC/MX email security posture audit.")
+    parser.add_argument("--whois-audit", metavar="DOMAIN", help="Run passive RDAP/WHOIS domain registration & DNSSEC hygiene audit.")
+    parser.add_argument("--inventory", metavar="SESSION_ID", help="Build unified attack-surface asset inventory from a saved target session.")
 
-    # Defensive Vulnerability Hygiene & Authorized Validation
+    # Defensive Hygiene & Authorized Validation
     parser.add_argument("--safe-poc", choices=("sqli", "xss", "rce"), help="Generate non-destructive Safe PoC probes for --target.")
-    parser.add_argument("--target", metavar="TARGET", help="Target host/IP/URL for --safe-poc or reporting commands.")
+    parser.add_argument("--target", metavar="TARGET", help="Target host/IP/URL for --safe-poc, --posture-score, or reporting commands.")
     parser.add_argument("--param", default="id", help="Parameter name for --safe-poc, --waf-sim, or --open-redirect.")
     parser.add_argument("--cve-map", metavar="SERVICE_AND_VERSION", help='Map service/version to CVEs, e.g. "openssh 8.9".')
     parser.add_argument("--waf-sim", metavar="URL", help="Run benign canary WAF rule simulation on authorized URL.")
@@ -103,18 +112,36 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--default-creds", metavar="TARGET", help="Run bounded factory-default audit (max 2 pairs, NO stuffing).")
     parser.add_argument("--services", nargs="+", default=["http"], help="Services for --default-creds (http, ftp, ssh).")
     parser.add_argument("--dir-discover", metavar="URL", help="Run context-aware, rate-limited directory discovery.")
+    parser.add_argument("--exposure-audit", metavar="URL", help="Run defensive public exposure & security.txt hygiene audit.")
+    parser.add_argument("--scan-secrets", metavar="DIR", nargs="?", const=".", default=None, help="Read-only local secret-leak scan on DIR (default: .).")
     parser.add_argument("--assess", metavar="TARGET", help="Run full safety-gated authorized assessment pipeline on TARGET.")
 
-    # Reporting, SARIF & CI/CD Gate
+    # Planner, Remediation & Notifications
+    parser.add_argument("--plan", metavar="MISSION_TEXT", help="Generate, policy-validate, and HITL-approve a multi-step mission plan.")
+    parser.add_argument("--remediate-findings", action="store_true", help="Enrich stored findings with platform-specific hardening snippets.")
+    parser.add_argument("--web-server", choices=("nginx", "apache", "caddy"), default=None, help="Preferred web server for --remediate-findings.")
+    parser.add_argument("--notify-test", metavar="MESSAGE", help="Dispatch a sanitized local/Termux/webhook alert notification.")
+    parser.add_argument("--enable-webhook", action="store_true", help="Also send notification via SAYANOX_WEBHOOK_URL from SecureVault.")
+    parser.add_argument("--notifications", action="store_true", help="Read recent local notifications log.")
+
+    # Reporting, Scorecard, SARIF & CI/CD Gate
     parser.add_argument("--export-json", metavar="FILE", help="Export findings to JSON file.")
     parser.add_argument("--sarif", metavar="FILE", help="Export findings to OASIS SARIF 2.1.0 JSON file.")
     parser.add_argument("--fail-on-severity", choices=("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"), default=None, help="CI/CD severity gate exit code.")
     parser.add_argument("--report-md", metavar="FILE", help='Write Markdown report to FILE (or "-" for stdout).')
+    parser.add_argument("--report-html", metavar="FILE", help='Write standalone offline HTML report to FILE (or "-" for stdout).')
+    parser.add_argument("--posture-score", action="store_true", help="Compute weighted 0-100 Security Posture Scorecard (A+ to F).")
     parser.add_argument("--export-findings", action="store_true", help="Trigger JSON export of stored memory findings.")
     parser.add_argument("--diff-baseline", metavar="BASELINE_JSON", help="Compare current stored findings against a baseline findings JSON file.")
     parser.add_argument("--evidence-url", metavar="URL", help="Capture a webpage evidence snapshot for URL.")
 
-    # System, Policy, Audit & Sessions
+    # Scheduler, System, Doctor, Policy, Audit & Sessions
+    parser.add_argument("--schedule-list", action="store_true", help="List configured scheduled authorized jobs.")
+    parser.add_argument("--schedule-add", metavar="TARGET", help="Add a scheduled authorized assessment job for TARGET.")
+    parser.add_argument("--interval", choices=("once", "hourly", "daily", "weekly"), default="daily", help="Interval for --schedule-add.")
+    parser.add_argument("--schedule-run", action="store_true", help="Execute due scheduled jobs safely.")
+    parser.add_argument("--doctor", action="store_true", help="Run full Termux / Kali NetHunter / Linux self-diagnostics.")
+    parser.add_argument("--fix-safe", action="store_true", help="With --doctor, safely create missing runtime directories.")
     parser.add_argument("--health", action="store_true", help="Run full startup health check.")
     parser.add_argument("--tools-check", choices=("recon", "exploit", "report"), help="Validate installed tool versions.")
     parser.add_argument("--resources", action="store_true", help="Show CPU, RAM, and battery monitor snapshot.")
@@ -133,10 +160,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    print("=" * 66)
-    print("  SAYANOX FRAMEWORK v2 (Safety-First Local LLM Security Platform)")
+    print("=" * 68)
+    print("  SAYANOX FRAMEWORK v3 (Safety-First Local LLM Security Platform)")
     print("  Strict Rules: Blocklist | Policy | Scope | HITL | Hash-Chained Audit")
-    print("=" * 66)
+    print("=" * 68)
 
     policy = load_policy()
     if args.passive_only:
@@ -146,6 +173,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.skip_llm_check,
         args.interactive,
         args.offline,
+        args.doctor,
         args.health,
         args.resources,
         args.plugins,
@@ -157,6 +185,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.memory,
         args.tools_check,
         args.bg_list,
+        args.notifications,
+        args.schedule_list,
+        args.schedule_run,
+        args.schedule_add,
+        args.inventory,
+        args.whois_audit,
+        args.scan_secrets is not None,
+        args.remediate_findings,
+        args.notify_test,
+        args.posture_score,
+        args.report_html,
         args.subdomains,
         args.dns_archive,
         args.osint_validate,
@@ -167,7 +206,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.cve_map,
         args.cors_audit,
         args.open_redirect,
-        args.dns_security,
+        args.exposure_audit,
+        args.plan,
         args.assess,
         args.export_findings,
         args.sarif,
@@ -176,6 +216,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.evidence_url,
         not args.mission,
     ])
+
+    # Doctor command runs standalone before health banner (useful for diagnosing broken environments)
+    if args.doctor:
+        rep = run_doctor_diagnostics(fix_safe=args.fix_safe, skip_llm=args.skip_llm_check)
+        print(f"[DOCTOR] Platform: {rep.platform} | Healthy: {rep.overall_healthy}")
+        for fx in rep.fixes_applied:
+            print(f"  [FIXED] {fx}")
+        for chk in rep.checks:
+            hint = f" -> Fix: {chk.fix_hint}" if chk.fix_hint else ""
+            print(f"  [{chk.status:4s}] {chk.name}: {chk.detail}{hint}")
+        return 0 if rep.overall_healthy else 1
 
     health = run_startup_health_check(require_llm=not is_utility_mode)
     print(
@@ -189,30 +240,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not health.healthy_for_mission and not is_utility_mode:
         for err in health.errors:
             print(f"[HEALTH ERROR] {err}", file=sys.stderr)
-        print(
-            "\nStart llama.cpp server (e.g. ./llama-server -m model.gguf --port 8080) "
-            "or pass --skip-llm-check / --offline for offline utilities."
-        )
+        print("\nStart llama.cpp server (e.g. ./llama-server -m model.gguf --port 8080) or pass --skip-llm-check / --offline.")
         return 1
 
-    # Interactive Console (REPL)
     if args.interactive:
         repl = SayanoxREPL(policy=policy, audit_logger=DEFAULT_AUDIT_LOGGER)
         repl.run_forever()
         return 0
 
-    # Policy inspection
     if args.policy:
         _print_json(policy.__dict__)
         return 0
 
-    # Verify tamper-evident audit log integrity
     if args.verify_audit:
         rep = verify_audit_log(DEFAULT_AUDIT_LOGGER.log_path)
         _print_json(rep.__dict__)
         return 0 if rep.valid else 1
 
-    # Discover local LLM models & capability tiers
     if args.models:
         disc = discover_local_models()
         _print_json({
@@ -223,9 +267,114 @@ def main(argv: Optional[List[str]] = None) -> int:
         })
         return 0
 
-    # List saved target sessions
     if args.sessions:
         _print_json(SessionManager().list_sessions())
+        return 0
+
+    if args.inventory:
+        sess = SessionManager().load_session(args.inventory)
+        if not sess:
+            print(f"[ERROR] Session '{args.inventory}' not found.", file=sys.stderr)
+            return 1
+        recon = sess.get("recon", {})
+        inv = build_attack_surface_inventory(
+            target=sess.get("target", args.inventory),
+            subdomains=recon.get("subdomains", []),
+            resolved_dns=recon.get("resolved_dns", {}),
+            open_ports=recon.get("open_ports", []),
+            technologies=recon.get("technologies", []),
+            findings=sess.get("findings", []),
+        )
+        _print_json(inv)
+        return 0
+
+    if args.scan_secrets is not None:
+        leaks = scan_directory_for_secrets(args.scan_secrets)
+        _print_json([x.__dict__ for x in leaks])
+        return 0 if not leaks else 2
+
+    if args.whois_audit:
+        res = audit_domain_registration(args.whois_audit, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not any("STRICT RULE" in e or "OUTSIDE" in e for e in res.errors) else 1
+
+    if args.exposure_audit:
+        res = audit_public_exposure_hygiene(args.exposure_audit, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None)
+        _print_json(res.__dict__)
+        return 0 if not res.errors else 1
+
+    if args.plan:
+        plan = generate_mission_plan(
+            args.plan,
+            target=args.target,
+            authorized=args.authorized,
+            allowed_targets=args.scope,
+            policy=policy,
+            offline=args.offline or not health.llm_online,
+        )
+        if plan.all_steps_safe and plan.steps:
+            plan = approve_mission_plan(plan, non_interactive=args.non_interactive)
+        _print_json(plan.__dict__)
+        return 0 if plan.all_steps_safe and (plan.approved or args.non_interactive is False) else 1
+
+    if args.remediate_findings:
+        findings = enrich_findings_with_remediation(score_findings_list(deduplicate_findings(get_stored_findings())), platform=args.web_server)
+        _print_json([{"id": f.get("id"), "title": f.get("title"), "remediation_guidance": f.get("remediation_guidance")} for f in findings])
+        return 0
+
+    if args.notify_test:
+        res = dispatch_alert(
+            title="Sayanox Alert",
+            message=args.notify_test,
+            severity="HIGH" if "critical" in args.notify_test.lower() or "high" in args.notify_test.lower() else "INFO",
+            target=args.target,
+            vault=SecureVault(),
+            enable_webhook=args.enable_webhook,
+        )
+        _print_json(res.__dict__)
+        return 0
+
+    if args.notifications:
+        _print_json(read_notifications())
+        return 0
+
+    if args.schedule_list:
+        _print_json([j.__dict__ for j in ScheduleManager().list_jobs()])
+        return 0
+
+    if args.schedule_add:
+        try:
+            job = ScheduleManager().add_job(
+                target=args.schedule_add,
+                interval=args.interval,
+                authorized=args.authorized,
+                passive_only=args.passive_only or policy.passive_only,
+                policy=policy,
+            )
+            _print_json(job.__dict__)
+            return 0
+        except (ValueError, PermissionError) as e:
+            print(f"[STRICT RULE] {e}", file=sys.stderr)
+            return 1
+
+    if args.schedule_run:
+        due_res = ScheduleManager().run_due_jobs()
+        _print_json({"executed": due_res})
+        return 0
+
+    if args.posture_score:
+        findings = score_findings_list(deduplicate_findings(get_stored_findings()))
+        card = compute_posture_score(findings, target=args.target or "Stored Assessment Findings")
+        _print_json(card.__dict__)
+        return 0
+
+    if args.report_html:
+        findings = score_findings_list(deduplicate_findings(get_stored_findings()))
+        if args.report_html == "-":
+            print(render_html_report(findings, target=args.target or "Stored Assessment Findings"))
+        else:
+            export_html_report(findings, args.report_html, target=args.target or "Stored Assessment Findings")
+            print(f"[HTML REPORT] Standalone report written to {args.report_html}")
         return 0
 
     if args.health:
@@ -465,14 +614,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.mission:
         print('\nUsage: python3 main.py "your mission here"')
         print('Examples:')
+        print('  python3 main.py --doctor --skip-llm-check')
         print('  python3 main.py --interactive')
         print('  python3 main.py --assess 127.0.0.1 --output-dir reports')
-        print('  python3 main.py --tls-audit example.com --authorized')
-        print('  python3 main.py --http-audit http://127.0.0.1')
-        print('  python3 main.py --dns-security example.com --authorized')
-        print('  python3 main.py --cors-audit http://127.0.0.1')
-        print('  python3 main.py --verify-audit --skip-llm-check')
-        print('  python3 main.py --models --skip-llm-check')
+        print('  python3 main.py --whois-audit example.com --authorized')
+        print('  python3 main.py --scan-secrets .')
+        print('  python3 main.py --plan "full audit of 127.0.0.1" --offline')
+        print('  python3 main.py --posture-score --skip-llm-check')
+        print('  python3 main.py --report-html report.html --skip-llm-check')
         return 0
 
     if health.resources.should_pause and not args.low_resource:

@@ -71,3 +71,23 @@
 ## 📊 Finding Lifecycle, SARIF & CI/CD Quality Gates
 - [x] **Findings Deduplication, Trend Diff & Remediation Roadmap Tracker (`--diff-baseline`):** Canonical fingerprinting, deduplication, baseline-vs-current scan diffing (new/remediated/risk delta), and prioritized remediation roadmap (`reporting/finding_tracker.py`).
 - [x] **OASIS SARIF 2.1.0 Exporter & CI/CD Severity Gate (`--sarif`, `--fail-on-severity`):** Exports findings in SARIF 2.1.0 JSON for GitHub Code Scanning / AppSec tools and enforces strict exit-code severity gates (`reporting/sarif_export.py`).
+
+---
+
+## 🌟 Phase 3: Operational Excellence & Smart Automation (v3)
+
+## 🔍 Advanced Recon & Attack-Surface Mapping
+- [x] **WHOIS / RDAP Domain Registration Hygiene Auditor (`--whois-audit`):** Passive RDAP / `whois` audit detecting expired/expiring domains and missing DNSSEC delegation (`recon/whois_audit.py`).
+- [x] **Unified Attack Surface & Service Inventory Graph (`--inventory`):** Aggregates subdomains, open ports, technologies, CVEs, and findings from target sessions into a structured asset graph (`recon/service_inventory.py`).
+- [x] **Defensive Secret-Leak & Public Exposure Hygiene Checker (`--scan-secrets`, `--exposure-audit`):** Read-only local secret scanner with immediate redaction plus authorized `/.well-known/security.txt` and debug-header hygiene audit (`vuln/secret_exposure_audit.py`).
+
+## 🧠 Local-First AI Planning & Smart Automation
+- [x] **Structured Mission Plan Generator & HITL Validator (`--plan`):** Converts missions into policy-validated multi-step plans with single `y/n/review` approval and offline deterministic fallback (`core/planner.py`).
+- [x] **Platform-Specific Self-Learning Remediation Advisor (`--remediate-findings`):** Generates concrete defensive hardening snippets for Nginx, Apache, Caddy, OpenSSH, and DNS/Email (`core/remediation_advisor.py`).
+- [x] **Local / Termux Notification & Secure Webhook Dispatcher (`--notify-test`, `--notifications`):** Dispatches sanitized alerts to local `logs/notifications.jsonl`, `termux-notification`, and optional HTTPS webhooks via `SecureVault` (`core/notifier.py`).
+
+## ⚙️ Operational Excellence & Executive Reporting
+- [x] **Standalone Offline HTML Security Report Exporter (`--report-html`):** Zero-CDN, self-contained, print-friendly HTML5 security report with severity cards and remediation roadmap (`reporting/html_report.py`).
+- [x] **Multi-Domain Security Posture Scorecard (`--posture-score`):** Computes weighted 0–100 score and Grade (`A+` to `F`) across 6 defensive domains with historical trend comparison (`reporting/posture_score.py`).
+- [x] **Cron-Free Mission Scheduler (`--schedule-list`, `--schedule-add`, `--schedule-run`):** Termux/NetHunter-friendly recurring authorized assessment scheduler with policy & scope validation (`core/scheduler.py`).
+- [x] **Self-Diagnostics, Environment Check & Safe Auto-Repair Doctor (`--doctor`, `--fix-safe`):** Termux, Kali NetHunter, and Linux environment diagnostics with actionable fix hints (`core/doctor.py`).
