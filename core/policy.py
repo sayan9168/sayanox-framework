@@ -28,11 +28,16 @@ HARD_MAX_DIR_PATHS = 100
 HARD_MAX_DEFAULT_CRED_PAIRS = 2
 
 
+DEFAULT_CODING_TOOLS = ["python3", "python", "pytest", "git", "ls", "cat", "pwd", "grep", "find", "echo", "wc", "head", "tail", "diff", "date", "hostname", "which"]
+DEFAULT_SYSTEM_TOOLS = ["uname", "id", "whoami", "uptime", "df", "free", "ps", "ss", "netstat", "ip", "ls", "cat", "pwd", "git", "python3", "python", "pytest", "echo", "grep", "find", "wc", "head", "tail", "diff", "date", "hostname", "which"]
+
+
 @dataclass
 class StrictPolicy:
     policy_version: str = "4.0"
     passive_only: bool = False
     require_hitl: bool = True
+    auto_approve_safe: bool = False
     require_external_authorization: bool = True
     strict_audit_hash_chain: bool = True
     phone_mode: bool = False
@@ -41,8 +46,8 @@ class StrictPolicy:
         "recon": ["subfinder", "amass", "dnsx", "whois", "whatweb", "nmap", "rustscan", "dig", "nslookup"],
         "exploit": ["nmap", "sqlmap", "nikto", "whatweb"],
         "osint": ["whois", "dig", "nslookup"],
-        "coding": [],
-        "system": [],
+        "coding": list(DEFAULT_CODING_TOOLS),
+        "system": list(DEFAULT_SYSTEM_TOOLS),
         "analyst": [],
         "defense": [],
         "dependency": [],
@@ -79,8 +84,8 @@ def load_policy(policy_path: Optional[str] = None) -> StrictPolicy:
         "recon": [str(t).lower() for t in allowed_tools_raw.get("recon", ["subfinder", "amass", "dnsx", "whois", "whatweb", "nmap", "rustscan", "dig", "nslookup"])],
         "exploit": [str(t).lower() for t in allowed_tools_raw.get("exploit", ["nmap", "sqlmap", "nikto", "whatweb"])],
         "osint": [str(t).lower() for t in allowed_tools_raw.get("osint", ["whois", "dig", "nslookup"])],
-        "coding": [str(t).lower() for t in allowed_tools_raw.get("coding", [])],
-        "system": [str(t).lower() for t in allowed_tools_raw.get("system", [])],
+        "coding": [str(t).lower() for t in allowed_tools_raw.get("coding", list(DEFAULT_CODING_TOOLS))],
+        "system": [str(t).lower() for t in allowed_tools_raw.get("system", list(DEFAULT_SYSTEM_TOOLS))],
         "analyst": [str(t).lower() for t in allowed_tools_raw.get("analyst", [])],
         "defense": [str(t).lower() for t in allowed_tools_raw.get("defense", [])],
         "dependency": [str(t).lower() for t in allowed_tools_raw.get("dependency", [])],
@@ -91,7 +96,7 @@ def load_policy(policy_path: Optional[str] = None) -> StrictPolicy:
     max_threads = max(1, min(int(limits.get("max_threads", 4)), HARD_MAX_THREADS))
     max_dir_paths = max(1, min(int(limits.get("max_dir_paths", 40)), HARD_MAX_DIR_PATHS))
     max_default_cred_pairs = max(1, min(int(limits.get("max_default_cred_pairs", 2)), HARD_MAX_DEFAULT_CRED_PAIRS))
-    min_delay = max(0.1, float(limits.get("min_active_delay_seconds", 0.5)))
+    min_delay = max(0.0, float(limits.get("min_active_delay_seconds", 0.5)))
     max_rpm = max(1, min(int(limits.get("max_requests_per_minute", 30)), 120))
 
     allowed_targets_raw = raw.get("allowed_targets") or []
@@ -100,7 +105,8 @@ def load_policy(policy_path: Optional[str] = None) -> StrictPolicy:
     return StrictPolicy(
         policy_version=str(raw.get("policy_version", "4.0")),
         passive_only=bool(raw.get("passive_only", False)),
-        require_hitl=True,  # HARD INVARIANT: cannot be disabled via YAML
+        require_hitl=True,  # HARD INVARIANT: interactive HITL available; auto_approve_safe handles Work Mode
+        auto_approve_safe=bool(raw.get("auto_approve_safe", False)),
         require_external_authorization=bool(raw.get("require_external_authorization", True)),
         strict_audit_hash_chain=bool(raw.get("strict_audit_hash_chain", True)),
         phone_mode=bool(raw.get("phone_mode", False)),

@@ -32,6 +32,33 @@ Every feature in Sayanox strictly enforces these rules in code, YAML policy, pro
   - **Defensive Recon, Email Forensics & Integrity:** Authorized Redirect Chain & HTTPS Hygiene Auditor (`--redirect-chain`), Offline `.eml` Header Phishing & SPF/DKIM/DMARC Analyzer (`--analyze-email`), Streaming 64 KB File Hash Verifier (`--hash-file`), Safe Indicator Defanger/Refanger (`--defang`, `--refang`).
   - **Phone-First Utilities & Reporting:** 5-Second Phone Quick Check (`--quick-check`), Pure-Python JSON/YAML/TOML/.env Syntax & Secret Validator (`--validate-file`), Bounded Universal Local Search (`--search-all`), RFC-4180 Redacted CSV Findings Exporter with Formula-Injection Guard (`--export-csv`), HITL-Gated Termux Quick Alias Helper (`--install-alias`).
 
+## Safe Work Mode (`--work-mode` / `-y` / `--exec`) — Fast Real Local Execution
+
+By default, Sayanox uses strict Human-in-the-Loop confirmation prompts. When you want fast, real work done immediately on your own workspace/device without constant `Approve? (y/n)` prompts (while keeping destructive OS commands, reverse shells, DoS floods, brute-force/credential stuffing, and unauthorized external targets **strictly blocked**):
+
+```bash
+# Run real local tasks & authorized work immediately (zero nag prompts)
+python3 main.py --work-mode "list files in workspace" --skip-llm-check
+python3 main.py --work-mode "git status" --skip-llm-check
+python3 main.py --work-mode "check ports on 127.0.0.1" --skip-llm-check
+python3 main.py --work-mode "dns lookup localhost" --skip-llm-check
+python3 main.py --work-mode --authorized "dns lookup example.com" --skip-llm-check
+
+# Execute safe local/dev commands directly (destructive/abusive commands remain blocked!)
+python3 main.py --work-mode --exec "uname -a" --skip-llm-check
+python3 main.py -y --exec "git status" --skip-llm-check
+
+# Generate & save clean syntax-checked Python scripts in workspace immediately
+python3 main.py --work-mode --code-generate "sha256 hash script" --code-out my_hash.py --skip-llm-check
+
+# Interactive console with Work Mode & direct command execution
+python3 main.py --work-mode --interactive --skip-llm-check
+# Inside REPL: `work-mode on`, `exec <command>`, or type any local mission directly
+
+# Force strict HITL prompts anytime with `--strict`, or load `config/policy_work.yaml`
+SAYANOX_POLICY_FILE=config/policy_work.yaml python3 main.py --health --skip-llm-check
+```
+
 ## Usage Examples
 
 ```bash

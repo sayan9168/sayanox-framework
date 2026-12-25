@@ -35,6 +35,7 @@ from core.safety import (
 )
 from core.throttle import DEFAULT_ACTIVE_RATE_LIMITER, RateLimiter
 from core.utils import clean_command
+from core.work_mode import is_work_mode_active, try_execute_direct_work_mission
 
 
 @dataclass
@@ -87,6 +88,36 @@ def route_mission(
     return heuristic_route_mission(mission)
 
 
+def _builtin_tool_fallback(cmd: str) -> Optional[str]:
+    """Pure-Python built-in fallback when external CLI recon binaries (nmap/whois/nslookup/whatweb) are absent."""
+    low = (cmd or "").strip().lower()
+    target = extract_target_hint(cmd)
+    try:
+        if low.startswith("nmap ") and target:
+            from recon.port_scanner import scan_ports
+            from core.throttle import RateLimiter
+            sc = scan_ports(target, authorized=True, low_resource=True, rate_limiter=RateLimiter(min_delay=0.0))
+            ports = [f"  - {p.port}/{p.service} ({p.banner or p.version or 'open'})" for p in sc.ports] or ["  (no open common ports)"]
+            return f"[BUILTIN FALLBACK: pure-Python TCP Port Scan on {target}]\n" + "\n".join(ports)
+        if (low.startswith("nslookup ") or low.startswith("dig ") or low.startswith("host ")) and target:
+            from core.work_mode import _pure_python_dns_lookup
+            dr = _pure_python_dns_lookup(target)
+            if dr["ok"]:
+                return f"[BUILTIN FALLBACK: pure-Python DNS Lookup for {target}] " + ", ".join(dr["addresses"])
+        if low.startswith("whois ") and target:
+            from recon.whois_audit import audit_domain_registration
+            wr = audit_domain_registration(target, authorized=True)
+            return f"[BUILTIN FALLBACK: pure-Python RDAP/WHOIS Audit for {target}]\n{wr.__dict__}"
+        if low.startswith("whatweb ") and target:
+            from recon.http_audit import audit_http_security
+            url = f"http://{target}" if not target.startswith("http") else target
+            hr = audit_http_security(url, authorized=True)
+            return f"[BUILTIN FALLBACK: pure-Python HTTP Security Audit for {target}]\n{hr.__dict__}"
+    except Exception as e:
+        return f"[BUILTIN FALLBACK ERROR] {e}"
+    return None
+
+
 def execute_approved_command(
     cmd: str,
     timeout: int = 180,
@@ -115,6 +146,10 @@ def execute_approved_command(
         out = result.stdout or ""
         err = result.stderr or ""
         combined = (out + "\n" + err).strip() or "(no output)"
+        if result.returncode != 0 and ("not found" in err.lower() or "not recognized" in err.lower()):
+            fb = _builtin_tool_fallback(cmd)
+            if fb is not None:
+                return 0, fb
         return int(result.returncode), combined
     except subprocess.TimeoutExpired:
         return 124, f"[TIMEOUT] Command exceeded {timeout} seconds"
@@ -169,11 +204,13 @@ class MultiAgentOrchestrator:
         small_model: bool = True,
         llm_enabled: bool = True,
         learn_memory: bool = True,
+        work_mode: Optional[bool] = None,
     ) -> MissionResult:
         """
-        Execute a mission end-to-end through strict routing, safety, HITL approval,
+        Execute a mission end-to-end through strict routing, safety, HITL (or Safe Work Mode),
         execution, reporting, audit logging, and memory update.
         """
+        work_on = is_work_mode_active(self.policy, work_mode=work_mode)
         if self.power_governor is not None:
             gov_check = self.power_governor.assess(estimated_ram_mb=16.0, cpu_heavy=False)
             if not gov_check.can_proceed:
@@ -188,6 +225,28 @@ class MultiAgentOrchestrator:
             if gov_check.effective_profile.prefer_builtin_fallbacks:
                 small_model = True
                 self.power_governor.cooperative_yield()
+
+        # Direct everyday local/dev/authorized work missions ("list files", "git status", "check ports on 127.0.0.1", "run tests", etc.)
+        direct_res = try_execute_direct_work_mission(
+            mission=mission,
+            authorized=authorized,
+            allowed_targets=allowed_targets,
+            auto_approve_safe=work_on,
+            non_interactive=non_interactive,
+            input_fn=input_fn,
+            policy=self.policy,
+            audit_logger=self.audit_logger,
+        )
+        if direct_res is not None:
+            return MissionResult(
+                mission=mission,
+                category=direct_res.get("category", "workspace"),
+                target=direct_res.get("target") or target,
+                command=direct_res.get("command"),
+                approved=bool(direct_res.get("approved", False)),
+                approval_action=str(direct_res.get("action", "direct_local")),
+                output=str(direct_res.get("output", "")),
+            )
 
         extracted_target = target or extract_target_hint(mission)
         category = route_mission(
@@ -366,12 +425,13 @@ class MultiAgentOrchestrator:
                     audit_entries=audit_entries,
                 )
 
-        # Strict Human-in-the-Loop approval (y/n/review)
+        # Human-in-the-Loop approval (y/n/review) OR auto-approve safe command in Work Mode
         decision: ApprovalDecision = human_in_the_loop_approve(
             cmd,
             input_fn=input_fn,
             non_interactive=non_interactive,
             scope_note=scope_note,
+            auto_approve_safe=work_on,
         )
         audit_entries.append(
             self.audit_logger.record(

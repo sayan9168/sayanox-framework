@@ -12,3 +12,4 @@ from core.quick_check import run_phone_quick_check
 from core.regex_explainer import RegexExplainResult, explain_regex_pattern
 from core.termux_alias import build_sayanox_alias_line, install_termux_alias
 from core.universal_search import search_everywhere_locally
+from core.work_mode import CommandExecResult, is_work_mode_active, run_safe_command, try_execute_direct_work_mission

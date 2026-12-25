@@ -243,6 +243,7 @@ def apply_workspace_code_patch(
     non_interactive: bool = False,
     audit_logger: Optional[AuditLogger] = None,
     dry_run: bool = False,
+    auto_approve_safe: bool = False,
 ) -> PatchApplyResult:
     """
     Safely write or update a source file strictly inside `workspace_root`.
@@ -250,8 +251,8 @@ def apply_workspace_code_patch(
       1. Strict workspace path confinement (blocks `..`, `.git/`, `*.enc`, external paths)
       2. File size cap (prevents phone RAM exhaustion)
       3. Python syntax verification (blocks saving syntactically broken Python code)
-      4. Unified diff preview + mandatory Human-in-the-Loop approval (`y/n/review`)
-      5. Hash-chained audit logging
+      4. Unified diff preview + HITL approval (or instant safe apply when `auto_approve_safe=True` in Work Mode!)
+      5. Hash-chained audit logging + automatic rollback snapshot
     """
     audit = audit_logger or DEFAULT_AUDIT_LOGGER
     allowed, abs_path, info = resolve_workspace_path(rel_path, workspace_root)
@@ -324,66 +325,67 @@ def apply_workspace_code_patch(
             message="Dry-run diff generated (no file written).",
         )
 
-    if non_interactive:
-        audit.record(
-            event_type="coding_patch_rejected_non_interactive",
-            mission="Coding Agent Patch",
-            target=info,
-            command=f"write_file {info}",
-            safety_status="SAFE_PATCH",
-            approval_action="eof_rejected",
-            approved=False,
-        )
-        return PatchApplyResult(
-            approved=False,
-            action="eof_rejected",
-            target_path=info,
-            diff_preview=diff_preview,
-            syntax_valid=True,
-            message="STRICT RULE: Non-interactive mode auto-rejects code file modifications.",
-        )
+    if not auto_approve_safe:
+        if non_interactive:
+            audit.record(
+                event_type="coding_patch_rejected_non_interactive",
+                mission="Coding Agent Patch",
+                target=info,
+                command=f"write_file {info}",
+                safety_status="SAFE_PATCH",
+                approval_action="eof_rejected",
+                approved=False,
+            )
+            return PatchApplyResult(
+                approved=False,
+                action="eof_rejected",
+                target_path=info,
+                diff_preview=diff_preview,
+                syntax_valid=True,
+                message="STRICT RULE: Non-interactive mode auto-rejects code file modifications.",
+            )
 
-    print("\n" + "=" * 64)
-    print(f"[CODING AGENT PROPOSED FILE WRITE] {info}")
-    print(diff_preview)
-    print("=" * 64)
-    try:
-        ans = input_fn("Apply this code change? (y/n/review): ").strip().lower()
-    except EOFError:
-        return PatchApplyResult(
-            approved=False,
-            action="eof_rejected",
-            target_path=info,
-            diff_preview=diff_preview,
-            syntax_valid=True,
-            message="EOFError in non-interactive environment - auto-rejected.",
-        )
-
-    if ans in ("r", "review"):
-        print(f"[REVIEW] Target: {info} | Size: {len(new_content)} bytes | Syntax valid: {syntax_ok}")
+        print("\n" + "=" * 64)
+        print(f"[CODING AGENT PROPOSED FILE WRITE] {info}")
+        print(diff_preview)
+        print("=" * 64)
         try:
-            ans = input_fn("Confirm write after review? (y/n): ").strip().lower()
+            ans = input_fn("Apply this code change? (y/n/review): ").strip().lower()
         except EOFError:
-            ans = "n"
+            return PatchApplyResult(
+                approved=False,
+                action="eof_rejected",
+                target_path=info,
+                diff_preview=diff_preview,
+                syntax_valid=True,
+                message="EOFError in non-interactive environment - auto-rejected.",
+            )
 
-    if ans not in ("y", "yes"):
-        audit.record(
-            event_type="coding_patch_rejected",
-            mission="Coding Agent Patch",
-            target=info,
-            command=f"write_file {info}",
-            safety_status="SAFE_PATCH",
-            approval_action="rejected",
-            approved=False,
-        )
-        return PatchApplyResult(
-            approved=False,
-            action="rejected",
-            target_path=info,
-            diff_preview=diff_preview,
-            syntax_valid=True,
-            message="Code patch rejected by operator.",
-        )
+        if ans in ("r", "review"):
+            print(f"[REVIEW] Target: {info} | Size: {len(new_content)} bytes | Syntax valid: {syntax_ok}")
+            try:
+                ans = input_fn("Confirm write after review? (y/n): ").strip().lower()
+            except EOFError:
+                ans = "n"
+
+        if ans not in ("y", "yes"):
+            audit.record(
+                event_type="coding_patch_rejected",
+                mission="Coding Agent Patch",
+                target=info,
+                command=f"write_file {info}",
+                safety_status="SAFE_PATCH",
+                approval_action="rejected",
+                approved=False,
+            )
+            return PatchApplyResult(
+                approved=False,
+                action="rejected",
+                target_path=info,
+                diff_preview=diff_preview,
+                syntax_valid=True,
+                message="Code patch rejected by operator.",
+            )
 
     os.makedirs(os.path.dirname(abs_path), exist_ok=True)
     # Auto-snapshot existing file before overwriting (enables instant HITL rollback!)
@@ -396,13 +398,14 @@ def apply_workspace_code_patch(
     with open(abs_path, "w", encoding="utf-8") as f:
         f.write(new_content)
 
+    act_label = "auto_approved_safe" if auto_approve_safe else "approved"
     audit.record(
         event_type="coding_patch_applied",
         mission="Coding Agent Patch",
         target=info,
         command=f"write_file {info}",
         safety_status="SAFE_PATCH",
-        approval_action="approved",
+        approval_action=act_label,
         approved=True,
         output_preview=f"Wrote {len(new_content)} bytes to {info}",
     )
@@ -412,7 +415,72 @@ def apply_workspace_code_patch(
         target_path=info,
         diff_preview=diff_preview,
         syntax_valid=True,
-        message=f"Successfully applied code change to {info}.",
+        message=f"Successfully applied code change to {info}" + (" (Work Mode)." if auto_approve_safe else "."),
+    )
+
+
+def _offline_generate_python_snippet(task: str) -> str:
+    """Pure-Python offline code generator for common utility/CLI/automation scripts when local LLM is offline."""
+    low = (task or "").lower()
+    safe_title = (task or "helper").strip().replace('"', "'")[:80]
+    if any(k in low for k in ("hash", "sha256", "checksum")):
+        return (
+            f'"""Auto-generated SHA-256 file hash utility ({safe_title})."""\n\n'
+            "import hashlib\nimport sys\n\n\n"
+            "def sha256_file(path: str) -> str:\n"
+            "    h = hashlib.sha256()\n"
+            '    with open(path, "rb") as f:\n'
+            "        for chunk in iter(lambda: f.read(65536), b''):\n"
+            "            h.update(chunk)\n"
+            "    return h.hexdigest()\n\n\n"
+            "if __name__ == '__main__':\n"
+            "    target = sys.argv[1] if len(sys.argv) > 1 else __file__\n"
+            "    print(sha256_file(target))\n"
+        )
+    if any(k in low for k in ("port", "scan", "socket", "check host")):
+        return (
+            f'"""Auto-generated safe TCP port availability checker ({safe_title})."""\n\n'
+            "import socket\nimport sys\n\n\n"
+            "def check_port(host: str, port: int, timeout: float = 1.0) -> bool:\n"
+            "    try:\n"
+            "        with socket.create_connection((host, port), timeout=timeout):\n"
+            "            return True\n"
+            "    except OSError:\n"
+            "        return False\n\n\n"
+            "if __name__ == '__main__':\n"
+            "    host = sys.argv[1] if len(sys.argv) > 1 else '127.0.0.1'\n"
+            "    port = int(sys.argv[2]) if len(sys.argv) > 2 else 80\n"
+            "    print(f'{host}:{port} ->', 'OPEN' if check_port(host, port) else 'CLOSED')\n"
+        )
+    if any(k in low for k in ("todo", "note", "task list")):
+        return (
+            f'"""Auto-generated simple CLI todo/note manager ({safe_title})."""\n\n'
+            "import json\nimport os\nimport sys\n\n"
+            "DB_FILE = 'todos.json'\n\n\n"
+            "def load_items():\n"
+            "    if os.path.isfile(DB_FILE):\n"
+            '        with open(DB_FILE, "r", encoding="utf-8") as f:\n'
+            "            return json.load(f)\n"
+            "    return []\n\n\n"
+            "def save_items(items):\n"
+            '    with open(DB_FILE, "w", encoding="utf-8") as f:\n'
+            "        json.dump(items, f, indent=2)\n\n\n"
+            "if __name__ == '__main__':\n"
+            "    items = load_items()\n"
+            "    if len(sys.argv) > 2 and sys.argv[1] == 'add':\n"
+            "        items.append(sys.argv[2])\n"
+            "        save_items(items)\n"
+            "    for idx, item in enumerate(items, 1):\n"
+            "        print(f'{idx}. {item}')\n"
+        )
+    return (
+        f'"""Auto-generated clean Python script ({safe_title})."""\n\n'
+        "import sys\n\n\n"
+        "def run(message: str = 'Hello from Sayanox Coding Agent!') -> str:\n"
+        "    return message\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    msg = ' '.join(sys.argv[1:]) if len(sys.argv) > 1 else 'Hello from Sayanox Coding Agent!'\n"
+        "    print(run(msg))\n"
     )
 
 
@@ -494,6 +562,7 @@ class CodingAgent:
 
         # Offline deterministic fallback (zero LLM needed!)
         review_info = None
+        generated_code = ""
         if code.strip():
             rev = review_python_code(code)
             review_info = {
@@ -504,14 +573,12 @@ class CodingAgent:
             bullets = [f"- L{i.line} [{i.severity}] {i.rule}: {i.message} ({i.suggestion})" for i in rev.issues] or ["- No obvious static lint issues found."]
             offline_text = f"[OFFLINE CODING AGENT] Static review complete: {rev.summary}\n" + "\n".join(bullets)
         else:
+            generated_code = _offline_generate_python_snippet(task)
             offline_text = (
-                "[OFFLINE CODING AGENT] Local LLM server is offline. "
-                "Available offline coding actions:\n"
-                "  1. `python3 main.py --code-review <file.py>` -> instant AST & security lint\n"
-                "  2. `python3 main.py --code-generate <spec> --code-out <file.py>` -> when local llama.cpp is online\n"
-                "  3. `python3 main.py --code-explain <file.py>` -> static complexity & bug breakdown"
+                f"[OFFLINE CODING AGENT] Generated clean Python snippet for: {task.strip() or 'helper'}\n"
+                "Use `--work-mode --code-generate \"<task>\" --code-out <file.py>` to save directly into your workspace."
             )
-        return {"ok": True, "source": "offline_heuristic", "response": offline_text, "review": review_info}
+        return {"ok": True, "source": "offline_heuristic", "response": offline_text, "code": generated_code, "review": review_info}
 
     def safe_command_helper(self, task: str) -> str:
         """Generate a single safe, blocklist-verified shell command for development tasks."""

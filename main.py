@@ -79,6 +79,7 @@ from core.termux_alias import install_termux_alias
 from core.tool_manager import DEFAULT_TOOL_MANAGER
 from core.universal_search import search_everywhere_locally
 from core.vault import SecureVault
+from core.work_mode import is_work_mode_active, run_safe_command
 from recon.dns_archive import lookup_dns_and_archive
 from recon.dns_deep_audit import audit_deep_dns_hygiene
 from recon.email_header_audit import audit_email_headers_file
@@ -137,7 +138,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--interactive", "-i", action="store_true", help="Launch safety-first interactive mission console (REPL).")
     parser.add_argument("--authorized", action="store_true", help="Confirm explicit authorization to test target.")
     parser.add_argument("--scope", nargs="*", default=None, help="Strict allowed_targets allowlist (domains or CIDR ranges).")
-    parser.add_argument("--non-interactive", action="store_true", help="Non-interactive mode (strict rule: active execution auto-rejected).")
+    parser.add_argument("--non-interactive", action="store_true", help="Non-interactive mode (in strict mode auto-rejects; with --work-mode auto-runs safe commands).")
+    parser.add_argument("--work-mode", "--auto-approve-safe", "-y", action="store_true", dest="work_mode", help="Enable Safe Work Mode: auto-approve safe local/authorized commands & workspace patches (hard blocklist & external target auth stay enforced).")
+    parser.add_argument("--strict", action="store_true", help="Force strict interactive y/n/review prompts even if policy.yaml has auto_approve_safe: true.")
+    parser.add_argument("--exec", metavar="COMMAND", dest="exec_cmd", default=None, help="Execute a safe shell/workspace command directly (instant with --work-mode, y/n prompt in --strict).")
     parser.add_argument("--passive-only", action="store_true", help="Enforce passive-only mode (disables all active probing stages).")
     parser.add_argument("--offline", action="store_true", help="Use deterministic offline heuristic engine without LLM.")
     parser.add_argument("--skip-llm-check", action="store_true", help="Skip mandatory local llama.cpp LLM health check.")
@@ -292,16 +296,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    print("=" * 74)
-    print("  SAYANOX FRAMEWORK v6 (Phone-First Multi-Agent Security & Coding Platform)")
-    print("  Strict Rules: Blocklist | Policy | Scope | HITL | Power Guard | Hash-Chain Audit")
-    print("=" * 74)
-
     policy = load_policy()
     if args.passive_only:
         policy.passive_only = True
     if args.phone_mode:
         policy.phone_mode = True
+    if args.strict:
+        policy.auto_approve_safe = False
+    elif args.work_mode:
+        policy.auto_approve_safe = True
+    work_on = is_work_mode_active(policy)
+
+    mode_label = "WORK (auto-safe)" if work_on else "STRICT (HITL prompt)"
+    print("=" * 74)
+    print("  SAYANOX FRAMEWORK v6 (Phone-First Multi-Agent Security & Coding Platform)")
+    print(f"  Mode: {mode_label} | Hard Blocklist: ON | Scope Auth: ON | Audit Chain: ON")
+    print("=" * 74)
 
     selected_profile = "ultra_light" if args.phone_mode else (args.profile or policy.power_profile)
     governor = PowerGovernor(profile_name=selected_profile)
@@ -318,6 +328,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.phone_mode,
         args.power_status,
         args.profile,
+        args.work_mode,
+        args.strict,
+        args.exec_cmd is not None,
         args.agents,
         args.agent,
         args.code_review,
@@ -433,7 +446,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     health = run_startup_health_check(require_llm=not is_utility_mode)
     print(
         f"[HEALTH] Platform: {health.platform.distro} | Safety Rules: {'OK' if health.safety_ready else 'FAIL'} "
-        f"| Policy v{policy.policy_version} ({'PASSIVE-ONLY' if policy.passive_only else 'STANDARD'}) "
+        f"| Mode: {'WORK' if work_on else 'STRICT'} | Policy v{policy.policy_version} ({'PASSIVE-ONLY' if policy.passive_only else 'STANDARD'}) "
         f"| LLM ({get_llm_config()['base_url']}): {'ONLINE' if health.llm_online else 'OFFLINE'} "
         f"| Audit: {'OK' if health.audit_writable else 'ERROR'}"
     )
@@ -448,8 +461,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.interactive:
         repl = SayanoxREPL(policy=policy, audit_logger=DEFAULT_AUDIT_LOGGER)
         repl.phone_mode = policy.phone_mode
+        repl.work_mode = work_on
         repl.run_forever()
         return 0
+
+    if args.exec_cmd is not None:
+        ex_res = run_safe_command(
+            args.exec_cmd,
+            cwd=os.getcwd(),
+            auto_approve_safe=work_on,
+            non_interactive=args.non_interactive,
+            policy=policy,
+        )
+        _print_json(ex_res.__dict__)
+        return 0 if ex_res.ok else 1
 
     if args.power_status:
         _print_json(governor.status_summary())
@@ -478,6 +503,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 new_content=dres["markdown"],
                 workspace_root=os.getcwd(),
                 non_interactive=args.non_interactive,
+                auto_approve_safe=work_on,
             )
             _print_json({"docs": {k: v for k, v in dres.items() if k != "markdown"}, "patch": patch_res.__dict__})
             return 0 if (patch_res.approved or args.non_interactive) else 1
@@ -516,6 +542,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 new_content=res["proposed_code"],
                 workspace_root=os.getcwd(),
                 non_interactive=args.non_interactive,
+                auto_approve_safe=work_on,
             )
             _print_json({"fixes": {k: v for k, v in res.items() if k != "proposed_code"}, "patch": patch_res.__dict__})
             return 0 if (patch_res.approved or args.non_interactive) else 1
@@ -626,6 +653,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 new_content=res["code"],
                 workspace_root=os.getcwd(),
                 non_interactive=args.non_interactive,
+                auto_approve_safe=work_on,
             )
             _print_json({"tests": res, "patch": patch_res.__dict__})
             return 0 if (patch_res.approved or args.non_interactive) else 1
@@ -649,6 +677,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 new_content=res["formatted"],
                 workspace_root=os.getcwd(),
                 non_interactive=args.non_interactive,
+                auto_approve_safe=work_on,
             )
             _print_json({"format": {k: v for k, v in res.items() if k != "formatted"}, "patch": patch_res.__dict__})
             return 0 if (patch_res.approved or args.non_interactive) else 1
@@ -671,6 +700,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 workspace_root=os.getcwd(),
                 non_interactive=args.non_interactive,
                 dry_run=False,
+                auto_approve_safe=work_on,
             )
             _print_json({"generation": res, "patch": patch_res.__dict__})
             return 0 if (patch_res.approved or args.non_interactive) else 1
@@ -955,7 +985,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             offline=args.offline or not health.llm_online,
         )
         if plan.all_steps_safe and plan.steps:
-            plan = approve_mission_plan(plan, non_interactive=args.non_interactive)
+            plan = approve_mission_plan(plan, non_interactive=args.non_interactive, auto_approve_safe=work_on)
         _print_json(plan.__dict__)
         return 0 if plan.all_steps_safe and (plan.approved or args.non_interactive is False) else 1
 
@@ -1091,8 +1121,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not ok:
             print(f"[SCOPE DENIED] {msg}", file=sys.stderr)
             return 1
-        if args.non_interactive:
-            print("[STRICT RULE] Active port scanning rejected in non-interactive mode.", file=sys.stderr)
+        if args.non_interactive and not work_on:
+            print("[STRICT RULE] Active port scanning rejected in non-interactive mode (use --work-mode or interactive terminal).", file=sys.stderr)
             return 1
         res = scan_ports(args.ports, authorized=args.authorized, allowed_targets=args.scope or policy.allowed_targets or None, low_resource=args.low_resource)
         _print_json(res.__dict__)
@@ -1254,16 +1284,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if not args.mission:
-        print('\nUsage: python3 main.py "your mission here"')
+        print('\nUsage: python3 main.py --work-mode "your mission here"')
         print('Examples:')
+        print('  python3 main.py --work-mode --exec "git status" --skip-llm-check')
+        print('  python3 main.py --work-mode "list files in workspace" --skip-llm-check')
+        print('  python3 main.py --work-mode "check ports on 127.0.0.1" --skip-llm-check')
+        print('  python3 main.py --work-mode --authorized "dns lookup example.com" --skip-llm-check')
         print('  python3 main.py --phone-mode --power-status')
         print('  python3 main.py --agents --skip-llm-check')
-        print('  python3 main.py --code-review core/safety.py --skip-llm-check')
-        print('  python3 main.py --self-audit --skip-llm-check')
-        print('  python3 main.py --sbom requirements.txt --skip-llm-check')
-        print('  python3 main.py --dashboard --skip-llm-check')
-        print('  python3 main.py --doctor --skip-llm-check')
-        print('  python3 main.py --interactive')
+        print('  python3 main.py --interactive --work-mode')
         print('  python3 main.py --assess 127.0.0.1 --output-dir reports')
         return 0
 
@@ -1299,6 +1328,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         auto_install_tools=False,
         small_model=True,
         llm_enabled=health.llm_online and not args.offline,
+        work_mode=work_on,
     )
 
     print(f"[SAYANOX] Routed to: {result.category.upper()} agent (target: {result.target or 'none'})")

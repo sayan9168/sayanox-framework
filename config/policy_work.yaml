@@ -1,0 +1,76 @@
+# Sayanox Framework - Safe Work Mode Policy Preset (Fast Local Execution)
+# Enable via: SAYANOX_POLICY_FILE=config/policy_work.yaml python3 main.py ...
+# or simply pass `--work-mode` / `-y` on any CLI command or `work-mode on` in REPL.
+# Hardcoded blocklist & external target authorization ALWAYS remain enforced.
+
+policy_version: "4.0"
+passive_only: false
+require_hitl: true
+auto_approve_safe: true
+require_external_authorization: true
+strict_audit_hash_chain: true
+phone_mode: false
+power_profile: "balanced"
+
+allowed_tools:
+  recon:
+    - subfinder
+    - amass
+    - dnsx
+    - whois
+    - whatweb
+    - nmap
+    - rustscan
+    - dig
+    - nslookup
+  exploit:
+    - nmap
+    - sqlmap
+    - nikto
+    - whatweb
+  osint:
+    - whois
+    - dig
+    - nslookup
+  coding:
+    - python3
+    - python
+    - pytest
+    - git
+    - ls
+    - cat
+    - pwd
+    - grep
+    - find
+    - echo
+    - wc
+    - diff
+  system:
+    - uname
+    - id
+    - uptime
+    - df
+    - free
+    - ps
+    - ss
+    - netstat
+    - ip
+    - ls
+    - cat
+    - pwd
+    - git
+    - python3
+  analyst: []
+  defense: []
+  dependency: []
+  report: []
+
+limits:
+  max_requests_per_minute: 60
+  min_active_delay_seconds: 0.0
+  max_threads: 8
+  max_dir_paths: 100
+  max_default_cred_pairs: 2
+
+allowed_targets: []
+ci_fail_on_severity: "HIGH"

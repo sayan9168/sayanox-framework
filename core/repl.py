@@ -27,7 +27,9 @@ Sayanox Interactive Console Commands (Strict Rules Always Enforced):
   policy                      - Show active strict security policy
   prompts                     - List configured YAML prompt keys
   prompt <key>                - Display a configured system prompt
-  run <mission text>          - Dispatch mission via Multi-Agent Orchestrator (HITL enforced)
+  run <mission text>          - Dispatch mission via Multi-Agent Orchestrator
+  work-mode on|off            - Toggle Safe Work Mode (auto-approve safe commands, no prompt nagging)
+  exec <command>              - Execute a safe local/system command directly inside workspace
   offline on|off              - Toggle offline heuristic command generation
   agents                      - List all built-in & plugin specialist agents
   power                       - Show phone-friendly power profile & CPU/RAM/battery status
@@ -80,6 +82,7 @@ class SayanoxREPL:
         self.authorized: bool = False
         self.offline_mode: bool = False
         self.phone_mode: bool = bool(getattr(self.policy, "phone_mode", False))
+        self.work_mode: bool = bool(getattr(self.policy, "auto_approve_safe", False))
         self.session_findings: List[dict] = []
         self.running: bool = True
 
@@ -158,6 +161,31 @@ class SayanoxREPL:
                 self.output_fn("[MODE] Local LLM mode enabled.")
             else:
                 self.output_fn(f"[MODE] offline_mode={self.offline_mode}")
+            return True
+
+        if cmd == "work-mode":
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("on", "true", "1"):
+                self.work_mode = True
+                self.output_fn("[WORK MODE] ON — Safe local/authorized commands run automatically (destructive/abusive blocklist & external auth stay enforced).")
+            elif val in ("off", "false", "0"):
+                self.work_mode = False
+                self.output_fn("[WORK MODE] OFF — Strict interactive y/n/review prompts enabled.")
+            else:
+                self.output_fn(f"[WORK MODE] work_mode={self.work_mode}")
+            return True
+
+        if cmd == "exec" and rest:
+            from core.work_mode import run_safe_command
+            res = run_safe_command(
+                rest,
+                auto_approve_safe=self.work_mode,
+                input_fn=self.input_fn,
+                policy=self.policy,
+                agent_role="system",
+                audit_logger=self.audit_logger,
+            )
+            self.output_fn(f"[EXEC:{res.mode.upper()}] exit={res.exit_code} action={res.action}\n{res.output}")
             return True
 
         if cmd == "agents":
@@ -347,6 +375,7 @@ class SayanoxREPL:
             non_interactive=False,
             input_fn=self.input_fn,
             llm_enabled=not self.offline_mode,
+            work_mode=self.work_mode,
         )
         if result.report:
             self.output_fn(result.report)

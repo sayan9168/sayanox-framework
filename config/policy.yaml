@@ -4,12 +4,13 @@
 policy_version: "4.0"
 passive_only: false
 require_hitl: true
+auto_approve_safe: false
 require_external_authorization: true
 strict_audit_hash_chain: true
 phone_mode: false
 power_profile: "balanced"
 
-# Strict allowlists per agent/role (Phase 1-4 multi-agent catalog)
+# Strict allowlists per agent/role (Phase 1-6 multi-agent catalog)
 allowed_tools:
   recon:
     - subfinder
@@ -30,8 +31,47 @@ allowed_tools:
     - whois
     - dig
     - nslookup
-  coding: []
-  system: []
+  coding:
+    - python3
+    - python
+    - pytest
+    - git
+    - ls
+    - cat
+    - pwd
+    - grep
+    - find
+    - echo
+    - wc
+    - diff
+  system:
+    - uname
+    - id
+    - whoami
+    - uptime
+    - df
+    - free
+    - ps
+    - ss
+    - netstat
+    - ip
+    - ls
+    - cat
+    - pwd
+    - git
+    - python3
+    - python
+    - pytest
+    - echo
+    - grep
+    - find
+    - wc
+    - head
+    - tail
+    - diff
+    - date
+    - hostname
+    - which
   analyst: []
   defense: []
   dependency: []

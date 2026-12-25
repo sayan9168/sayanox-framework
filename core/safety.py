@@ -82,6 +82,11 @@ ACTIVE_TOOLS = {
     "ssh", "ftp", "smbclient", "nc", "netcat",
 }
 PASSIVE_TOOLS = {"whois", "dig", "host", "nslookup", "dnsx", "subfinder", "amass", "echo"}
+SAFE_DEV_TOOLS = {
+    "ls", "pwd", "cat", "echo", "head", "tail", "wc", "grep", "find", "sort", "uniq", "diff",
+    "date", "uname", "whoami", "id", "uptime", "df", "free", "ps", "ss", "netstat", "ip",
+    "git", "python3", "python", "pytest", "mkdir", "cp", "file", "stat", "which", "printenv", "true",
+}
 
 
 def check_command_safety(command: str) -> SafetyVerdict:
@@ -113,11 +118,14 @@ def check_command_safety(command: str) -> SafetyVerdict:
     if reasons:
         return SafetyVerdict(safe=False, reasons=reasons, risk_level="BLOCKED", is_active=True)
 
-    # Classify active vs passive and estimate risk
+    # Classify active vs passive vs safe local/dev command
     first_token = _extract_primary_tool(lower)
     is_active = first_token in ACTIVE_TOOLS
     risk_level = "PASSIVE"
-    if is_active:
+    if first_token in SAFE_DEV_TOOLS:
+        risk_level = "LOW"
+        is_active = False
+    elif is_active:
         risk_level = "HIGH" if first_token in ("sqlmap", "nikto", "ssh", "ftp") else "MEDIUM"
     elif first_token not in PASSIVE_TOOLS and first_token:
         risk_level = "MEDIUM"
@@ -311,12 +319,15 @@ def human_in_the_loop_approve(
     non_interactive: bool = False,
     allow_edit: bool = False,
     scope_note: str = "",
+    auto_approve_safe: bool = False,
 ) -> ApprovalDecision:
     """
-    Strict Human-in-the-Loop approval gate supporting `y` (yes), `n` (no), and `review`.
-    Strictly enforces:
-      - Hardcoded blocklist ALWAYS overrides approval (cannot be overridden by `y` or editing).
-      - Non-interactive mode ALWAYS auto-rejects active/command execution.
+    Human-in-the-Loop approval gate supporting `y` (yes), `n` (no), and `review`,
+    plus optional `auto_approve_safe=True` (Work Mode) for frictionless safe execution.
+
+    Hard invariants NEVER bypassed even in Work Mode (`auto_approve_safe=True`):
+      - Hardcoded blocklist ALWAYS overrides approval (cannot be overridden by `y`, editing, or Work Mode).
+      - Empty or control-character commands are always rejected.
     """
     verdict = check_command_safety(command)
     if not verdict.safe:
@@ -326,6 +337,15 @@ def human_in_the_loop_approve(
             command=command,
             verdict=verdict,
             note="Blocked by hardcoded strict safety rules: " + "; ".join(verdict.reasons),
+        )
+
+    if auto_approve_safe:
+        return ApprovalDecision(
+            approved=True,
+            action="auto_approved_safe",
+            command=command,
+            verdict=verdict,
+            note="Auto-approved in Safe Work Mode (hard blocklist & scope verified).",
         )
 
     if non_interactive:

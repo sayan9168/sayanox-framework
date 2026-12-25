@@ -170,14 +170,21 @@ def approve_mission_plan(
     plan: MissionPlan,
     input_fn: Callable[[str], str] = input,
     non_interactive: bool = False,
+    auto_approve_safe: bool = False,
 ) -> MissionPlan:
     """
-    Present the validated mission plan to the operator for explicit Human-in-the-Loop approval (`y/n/review`).
-    Strictly rejects unsafe plans and auto-rejects active plans in non-interactive mode.
+    Present the validated mission plan to the operator for explicit Human-in-the-Loop approval (`y/n/review`),
+    or auto-approve in Work Mode (`auto_approve_safe=True`) when all steps pass safety & scope checks.
+    Strictly rejects unsafe plans ALWAYS.
     """
     if not plan.all_steps_safe or not plan.steps:
         plan.approved = False
         plan.approval_note = "Plan rejected automatically: contains unsafe/policy-blocked step(s) or empty."
+        return plan
+
+    if auto_approve_safe:
+        plan.approved = True
+        plan.approval_note = "Auto-approved in Safe Work Mode (all steps verified safe & within scope)."
         return plan
 
     has_active = any(s.is_active for s in plan.steps)
